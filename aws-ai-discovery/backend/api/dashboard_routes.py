@@ -74,13 +74,23 @@ _DASHBOARD_HTML = """<!DOCTYPE html>
     </table>
   </div>
 
+  <div class="card section">
+    <h3 style="margin-top:0">Agent Execution Observability</h3>
+    <div id="obsSummary" style="color:#94a3b8;margin-bottom:8px;">No execution telemetry ingested yet.</div>
+    <table>
+      <thead><tr><th>Execution ID</th><th>Agent</th><th>Status</th><th>Events</th><th>Trace</th><th>Missing Telemetry</th></tr></thead>
+      <tbody id="executionsBody"><tr><td colspan="6" style="color:#94a3b8">No executions recorded.</td></tr></tbody>
+    </table>
+  </div>
+
   <script>
     async function refresh() {
-      const [sumRes, wlRes, agRes, govRes] = await Promise.all([
+      const [sumRes, wlRes, agRes, govRes, exRes] = await Promise.all([
         fetch('/api/v1/discovery/summary'),
         fetch('/api/v1/workloads'),
         fetch('/api/v1/agents'),
-        fetch('/api/v1/governance/findings')
+        fetch('/api/v1/governance/findings'),
+        fetch('/api/v1/executions')
       ]);
       if (sumRes.ok) {
         const s = await sumRes.json();
@@ -103,6 +113,23 @@ _DASHBOARD_HTML = """<!DOCTYPE html>
         document.getElementById('findingsBody').innerHTML = g.items.length
           ? g.items.map(f => `<tr><td><span class="badge sev-${f.severity}">${f.severity}</span></td><td>${f.rule_id}</td><td>${f.service}</td><td>${f.title}</td><td>${f.recommendation}</td></tr>`).join('')
           : '<tr><td colspan="5">No governance findings.</td></tr>';
+      }
+      if (exRes && exRes.ok) {
+        const ex = await exRes.json();
+        const models = new Set();
+        const tools = new Set();
+        let failed = 0, approvals = 0;
+        ex.items.forEach(item => (item.events || []).forEach(ev => {
+          if (ev.model_id) models.add(ev.model_id);
+          if (ev.tool_name) tools.add(ev.tool_name);
+          if (ev.event_type === 'tool_failed' || ev.event_type === 'execution_failed') failed++;
+          if ((ev.event_type || '').startsWith('human_approval_')) approvals++;
+        }));
+        document.getElementById('obsSummary').textContent =
+          `Executions: ${ex.total} | Models: ${models.size} | Tools: ${tools.size} | Failed actions: ${failed} | Approvals: ${approvals}`;
+        document.getElementById('executionsBody').innerHTML = ex.items.length
+          ? ex.items.map(item => `<tr><td>${item.execution_id}</td><td>${item.agent_id}</td><td>${item.status}</td><td>${item.event_count}</td><td>${item.trace_id || 'missing'}</td><td>${(item.missing_telemetry||[]).join(', ') || 'none'}</td></tr>`).join('')
+          : '<tr><td colspan="6">No executions recorded.</td></tr>';
       }
     }
 

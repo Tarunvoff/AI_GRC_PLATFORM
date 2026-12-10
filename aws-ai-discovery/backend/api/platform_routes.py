@@ -16,6 +16,7 @@ from backend.discovery.scanner import DiscoveryScanner
 from backend.discovery.schemas.resource import ScanRequest
 from backend.governance.risk_engine import GovernanceRiskEngine
 from backend.intelligence.pipeline import IntelligencePipeline
+from backend.observability.ingestor import ExecutionIngestor
 
 router = APIRouter(prefix="/api/v1/platform", tags=["Platform"])
 
@@ -79,11 +80,18 @@ def run_full_platform_pipeline(
     gov_summary = GovernanceRiskEngine().evaluate(report.resources, workloads)
     request.app.state.latest_governance_summary = gov_summary
 
+    obs_events = ExecutionIngestor().from_classified_workloads(workloads)
+    obs_store = getattr(request.app.state, "observability_store", None)
+    if obs_store is not None and obs_events:
+        obs_store.add_events(obs_events)
+
     repo = getattr(request.app.state, "repository", None)
     if repo is not None:
         repo.save_scan_report(report)
         repo.save_workloads(workloads)
         repo.save_findings(gov_summary.findings)
+        if obs_events:
+            repo.save_execution_events(obs_events)
 
     return {
         "scan_id": report.scan_id,
@@ -93,6 +101,7 @@ def run_full_platform_pipeline(
         "counts_by_service": report.counts_by_service,
         "workloads_evaluated": len(workloads),
         "agents_detected": len(registry.list_agents()),
+        "execution_events_ingested": len(obs_events),
         "governance_findings": gov_summary.total_findings,
         "governance_by_severity": gov_summary.counts_by_severity,
     }

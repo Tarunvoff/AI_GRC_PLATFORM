@@ -8,7 +8,9 @@ from sqlalchemy.orm import Session, sessionmaker
 from backend.discovery.schemas.resource import DiscoveryReport
 from backend.governance.schemas import GovernanceFinding
 from backend.intelligence.schemas.classification import ClassifiedWorkload
+from backend.observability.schemas import ExecutionEvent
 from backend.storage.models import (
+    ExecutionEventRecord,
     GovernanceFindingRecord,
     ResourceRecord,
     ScanRecord,
@@ -120,4 +122,40 @@ class DiscoveryRepository:
             stmt = select(GovernanceFindingRecord)
             if severity:
                 stmt = stmt.where(GovernanceFindingRecord.severity == severity.lower())
+            return list(session.scalars(stmt).all())
+
+    def save_execution_events(self, events: list[ExecutionEvent]) -> None:
+        """Upsert normalized agent execution events."""
+        with self.session_factory() as session:
+            for ev in events:
+                session.merge(
+                    ExecutionEventRecord(
+                        event_id=ev.event_id,
+                        execution_id=ev.execution_id,
+                        parent_execution_id=ev.parent_execution_id,
+                        workload_id=ev.workload_id,
+                        agent_id=ev.agent_id,
+                        identity=ev.identity,
+                        event_type=ev.event_type.value,
+                        timestamp=ev.timestamp,
+                        model_provider=ev.model_provider,
+                        model_id=ev.model_id,
+                        tool_name=ev.tool_name,
+                        target_resource=ev.target_resource,
+                        action=ev.action,
+                        policy_decision=ev.policy_decision,
+                        outcome=ev.outcome,
+                        trace_id=ev.trace_id,
+                        source=ev.source,
+                        evidence_confidence=ev.evidence_confidence,
+                    )
+                )
+            session.commit()
+
+    def list_execution_events(self, *, agent_id: str | None = None) -> list[ExecutionEventRecord]:
+        """Return persisted execution events with optional agent_id filter."""
+        with self.session_factory() as session:
+            stmt = select(ExecutionEventRecord)
+            if agent_id:
+                stmt = stmt.where(ExecutionEventRecord.agent_id == agent_id)
             return list(session.scalars(stmt).all())

@@ -81,3 +81,28 @@ class GovernanceFindingRecord(Base):
     workload_id: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
     recommendation: Mapped[str] = mapped_column(Text)
     detected_at: Mapped[str] = mapped_column(String(64))
+
+
+class ExecutionEventRecord(Base):
+    """Persisted Phase 7 normalized agent execution event (no prompt/response bodies)."""
+
+    __tablename__ = "agent_execution_events"
+
+    event_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    execution_id: Mapped[str] = mapped_column(String(128), index=True)
+    parent_execution_id: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
+    workload_id: Mapped[str] = mapped_column(String(128), index=True)
+    agent_id: Mapped[str] = mapped_column(String(128), index=True)
+    identity: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    event_type: Mapped[str] = mapped_column(String(64), index=True)
+    timestamp: Mapped[str] = mapped_column(String(64), index=True)
+    model_provider: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    model_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    tool_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    target_resource: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    action: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    policy_decision: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    outcome: Mapped[str] = mapped_column(String(64))
+    trace_id: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
+    source: Mapped[str] = mapped_column(String(64))
+    evidence_confidence: Mapped[float] = mapped_column(Float)

@@ -10,11 +10,13 @@ from backend.api.agent_routes import router as agent_router
 from backend.api.dashboard_routes import router as dashboard_router
 from backend.api.governance_routes import router as governance_router
 from backend.api.intelligence_routes import router as intelligence_router
+from backend.api.observability_routes import router as observability_router
 from backend.api.platform_routes import router as platform_router
 from backend.api.routes import router as discovery_router
 from backend.discovery.schemas.resource import ErrorResponse
 from backend.discovery.store import InMemoryScanStore
 from backend.intelligence.evidence_registry import EvidenceRegistry
+from backend.observability.store import ExecutionObservabilityStore
 from backend.storage.database import build_engine, build_session_factory, init_db
 from backend.storage.repository import DiscoveryRepository
 
@@ -31,6 +33,7 @@ def create_app(*, database_url: str | None = None) -> FastAPI:
 
     app.state.scan_store = InMemoryScanStore()
     app.state.evidence_registry = EvidenceRegistry()
+    app.state.observability_store = ExecutionObservabilityStore()
     app.state.latest_governance_summary = None
     app.state.repository = DiscoveryRepository(build_session_factory(engine))
     app.state.scanner_factory = None
@@ -78,6 +81,7 @@ def create_app(*, database_url: str | None = None) -> FastAPI:
     app.include_router(governance_router)
     app.include_router(platform_router)
     app.include_router(agent_router)
+    app.include_router(observability_router)
     return app
 
 
