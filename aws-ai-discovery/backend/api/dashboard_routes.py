@@ -75,12 +75,23 @@ _DASHBOARD_HTML = """<!DOCTYPE html>
   </div>
 
   <div class="card section">
-    <h3 style="margin-top:0">Agent Execution Observability</h3>
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+      <h3 style="margin:0">Agent Execution Observability &amp; Causal Graph</h3>
+      <button onclick="loadDemoTrace()" style="background:#475569;color:#f8fafc;">Load Synthetic Demo Trace</button>
+    </div>
     <div id="obsSummary" style="color:#94a3b8;margin-bottom:8px;">No execution telemetry ingested yet.</div>
     <table>
-      <thead><tr><th>Execution ID</th><th>Agent</th><th>Status</th><th>Events</th><th>Trace</th><th>Missing Telemetry</th></tr></thead>
-      <tbody id="executionsBody"><tr><td colspan="6" style="color:#94a3b8">No executions recorded.</td></tr></tbody>
+      <thead><tr><th>Execution ID</th><th>Agent</th><th>Status</th><th>Events</th><th>Trace</th><th>Missing Telemetry</th><th>Action</th></tr></thead>
+      <tbody id="executionsBody"><tr><td colspan="7" style="color:#94a3b8">No executions recorded.</td></tr></tbody>
     </table>
+    <div id="graphPanel" style="display:none;margin-top:16px;padding:16px;background:#0f172a;border:1px solid #334155;border-radius:8px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+        <strong id="graphTitle">Causal Execution Graph</strong>
+        <span id="graphMeta" style="color:#94a3b8;font-size:0.85rem;"></span>
+      </div>
+      <div id="graphSvgWrap" style="overflow-x:auto;"></div>
+      <div id="graphEdgesTable" style="margin-top:12px;"></div>
+    </div>
   </div>
 
   <script>
@@ -128,9 +139,73 @@ _DASHBOARD_HTML = """<!DOCTYPE html>
         document.getElementById('obsSummary').textContent =
           `Executions: ${ex.total} | Models: ${models.size} | Tools: ${tools.size} | Failed actions: ${failed} | Approvals: ${approvals}`;
         document.getElementById('executionsBody').innerHTML = ex.items.length
-          ? ex.items.map(item => `<tr><td>${item.execution_id}</td><td>${item.agent_id}</td><td>${item.status}</td><td>${item.event_count}</td><td>${item.trace_id || 'missing'}</td><td>${(item.missing_telemetry||[]).join(', ') || 'none'}</td></tr>`).join('')
-          : '<tr><td colspan="6">No executions recorded.</td></tr>';
+          ? ex.items.map(item => `<tr><td>${item.execution_id}</td><td>${item.agent_id}</td><td>${item.status}</td><td>${item.event_count}</td><td>${item.trace_id || 'missing'}</td><td>${(item.missing_telemetry||[]).join(', ') || 'none'}</td><td><button onclick="inspectGraph('${item.execution_id}')">View Causal Graph</button></td></tr>`).join('')
+          : '<tr><td colspan="7">No executions recorded.</td></tr>';
       }
+    }
+
+    async function inspectGraph(executionId) {
+      const resp = await fetch(`/api/v1/executions/${encodeURIComponent(executionId)}/graph`);
+      if (!resp.ok) return;
+      const g = await resp.json();
+      document.getElementById('graphPanel').style.display = 'block';
+      document.getElementById('graphTitle').textContent = `Causal Graph: ${g.execution_id}`;
+      document.getElementById('graphMeta').textContent =
+        `Trace: ${g.trace_id || 'none'} | Nodes: ${g.nodes.length} | Edges: ${g.edges.length} | Missing: ${(g.missing_telemetry||[]).join(', ') || 'none'}`;
+
+      const order = ['Agent', 'Model', 'Tool', 'Identity', 'Resource', 'Action', 'Outcome', 'MissingTelemetry'];
+      const colors = {Agent:'#38bdf8', Model:'#a855f7', Tool:'#f59e0b', Identity:'#64748b', Resource:'#22c55e', Action:'#ec4899', Outcome:'#10b981', MissingTelemetry:'#ef4444'};
+      const cols = {};
+      order.forEach(t => cols[t] = []);
+      g.nodes.forEach(n => (cols[n.node_type] = cols[n.node_type] || []).push(n));
+
+      const activeCols = order.filter(t => cols[t] && cols[t].length);
+      const colW = 190, rowH = 68, pad = 20;
+      const maxRows = Math.max(1, ...activeCols.map(t => cols[t].length));
+      const width = Math.max(600, activeCols.length * colW + pad * 2);
+      const height = maxRows * rowH + pad * 2 + 20;
+      const pos = {};
+      activeCols.forEach((t, ci) => {
+        cols[t].forEach((n, ri) => {
+          pos[n.node_id] = { x: pad + ci * colW + 80, y: pad + ri * rowH + 34, node: n };
+        });
+      });
+
+      let svg = `<svg width="${width}" height="${height}" xmlns="http://www.w3.org/2000/svg">`;
+      svg += `<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="3" orient="auto"><path d="M0,0 L0,6 L8,3 z" fill="#64748b"/></marker></defs>`;
+      g.edges.forEach(e => {
+        const s = pos[e.source_id], t = pos[e.target_id];
+        if (s && t) {
+          svg += `<line x1="${s.x+65}" y1="${s.y}" x2="${t.x-65}" y2="${t.y}" stroke="#64748b" stroke-width="1.5" marker-end="url(#arrow)" />`;
+          svg += `<text x="${(s.x+t.x)/2}" y="${(s.y+t.y)/2 - 6}" fill="#94a3b8" font-size="10" text-anchor="middle">${e.relation}</text>`;
+        }
+      });
+      Object.values(pos).forEach(({x, y, node}) => {
+        const c = colors[node.node_type] || '#38bdf8';
+        const label = (node.label || '').slice(0, 18);
+        svg += `<rect x="${x-65}" y="${y-20}" width="130" height="40" rx="6" fill="#1e293b" stroke="${c}" stroke-width="2"/>`;
+        svg += `<text x="${x}" y="${y-4}" fill="${c}" font-size="10" font-weight="700" text-anchor="middle">${node.node_type}</text>`;
+        svg += `<text x="${x}" y="${y+11}" fill="#f8fafc" font-size="11" text-anchor="middle">${label}</text>`;
+      });
+      svg += `</svg>`;
+      document.getElementById('graphSvgWrap').innerHTML = svg;
+      document.getElementById('graphEdgesTable').innerHTML =
+        `<table><thead><tr><th>From</th><th>Relation</th><th>To</th><th>Evidence Source</th><th>Event IDs</th></tr></thead><tbody>` +
+        g.edges.map(e => `<tr><td>${e.source_id}</td><td>${e.relation}</td><td>${e.target_id}</td><td>${e.source}</td><td>${(e.evidence_ids||[]).join(', ')}</td></tr>`).join('') +
+        `</tbody></table>`;
+    }
+
+    async function loadDemoTrace() {
+      const now = new Date().toISOString();
+      const demo = [
+        {execution_id:'demo-exec-01',workload_id:'wl-demo',agent_id:'support-agent',identity:'arn:aws:iam::028231499426:role/agent-role',event_type:'execution_started',timestamp:now,trace_id:'trace-demo-01',source:'synthetic_demo',outcome:'started'},
+        {execution_id:'demo-exec-01',workload_id:'wl-demo',agent_id:'support-agent',identity:'arn:aws:iam::028231499426:role/agent-role',event_type:'model_invoked',timestamp:now,model_provider:'bedrock',model_id:'amazon.nova-pro-v1:0',trace_id:'trace-demo-01',source:'synthetic_demo',outcome:'success'},
+        {execution_id:'demo-exec-01',workload_id:'wl-demo',agent_id:'support-agent',identity:'arn:aws:iam::028231499426:role/agent-role',event_type:'tool_invoked',timestamp:now,tool_name:'search_kb',target_resource:'arn:aws:s3:::kb-docs',action:'s3:GetObject',trace_id:'trace-demo-01',source:'synthetic_demo',outcome:'success'},
+        {execution_id:'demo-exec-01',workload_id:'wl-demo',agent_id:'support-agent',identity:'arn:aws:iam::028231499426:role/agent-role',event_type:'execution_completed',timestamp:now,trace_id:'trace-demo-01',source:'synthetic_demo',outcome:'completed'}
+      ];
+      await fetch('/api/v1/executions/ingest', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(demo)});
+      await refresh();
+      await inspectGraph('demo-exec-01');
     }
 
     async function runScan() {
