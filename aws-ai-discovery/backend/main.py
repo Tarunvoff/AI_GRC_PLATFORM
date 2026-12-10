@@ -6,20 +6,35 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
+from backend.api.agent_routes import router as agent_router
+from backend.api.dashboard_routes import router as dashboard_router
+from backend.api.governance_routes import router as governance_router
+from backend.api.intelligence_routes import router as intelligence_router
+from backend.api.platform_routes import router as platform_router
 from backend.api.routes import router as discovery_router
 from backend.discovery.schemas.resource import ErrorResponse
 from backend.discovery.store import InMemoryScanStore
+from backend.intelligence.evidence_registry import EvidenceRegistry
+from backend.storage.database import build_engine, build_session_factory, init_db
+from backend.storage.repository import DiscoveryRepository
 
 
-def create_app() -> FastAPI:
+def create_app(*, database_url: str | None = None) -> FastAPI:
     """Create and configure the FastAPI application instance."""
     app = FastAPI(
         title="AWS AI Discovery, Observability & Governance Platform",
-        version="0.1.0",
-        description="Read-only AWS resource discovery engine for AI infrastructure visibility.",
+        version="0.4.0",
+        description="Read-only AWS resource discovery, AI workload classification, and governance engine.",
     )
+    engine = build_engine(database_url)
+    init_db(engine)
+
     app.state.scan_store = InMemoryScanStore()
+    app.state.evidence_registry = EvidenceRegistry()
+    app.state.latest_governance_summary = None
+    app.state.repository = DiscoveryRepository(build_session_factory(engine))
     app.state.scanner_factory = None
+    app.state.intelligence_session_factory = None
 
     @app.exception_handler(HTTPException)
     async def http_exception_handler(
@@ -57,7 +72,12 @@ def create_app() -> FastAPI:
     def health_check() -> dict[str, str]:
         return {"status": "ok"}
 
+    app.include_router(dashboard_router)
     app.include_router(discovery_router)
+    app.include_router(intelligence_router)
+    app.include_router(governance_router)
+    app.include_router(platform_router)
+    app.include_router(agent_router)
     return app
 
 
