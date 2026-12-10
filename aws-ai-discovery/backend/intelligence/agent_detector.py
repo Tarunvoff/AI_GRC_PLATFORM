@@ -58,6 +58,16 @@ _DETAIL_PATTERNS: tuple[tuple[AgentBehaviourType, re.Pattern[str], str], ...] = 
         re.compile(r"\b(tools/call|actionGroup|write_file|put_item|send_email|create_ticket)\b", re.I),
         "Observed tool or action-group invocation capable of modifying external systems.",
     ),
+    (
+        AgentBehaviourType.FAILED_TOOL_EXECUTION,
+        re.compile(r"\b(tool_error|tool_failed|tool_execution_failed|ToolException)\b", re.I),
+        "Observed failed tool execution during agent run.",
+    ),
+    (
+        AgentBehaviourType.HUMAN_APPROVAL,
+        re.compile(r"\b(human_approval|approval_required|awaiting_approval|hitl_approved)\b", re.I),
+        "Observed human-in-the-loop approval gate.",
+    ),
 )
 
 
@@ -103,5 +113,7 @@ class AgentDetector:
             AgentBehaviourType.MULTI_STEP_EXECUTION,
             AgentBehaviourType.DELEGATION_BETWEEN_AGENTS,
             AgentBehaviourType.EXTERNAL_SYSTEM_MODIFICATION,
+            AgentBehaviourType.FAILED_TOOL_EXECUTION,
+            AgentBehaviourType.HUMAN_APPROVAL,
         }
         return any(b.behaviour in agentic_types for b in behaviours)

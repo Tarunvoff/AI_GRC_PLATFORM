@@ -59,18 +59,28 @@ pip install pytest httpx
 
 ## Running Locally
 
-### 1. Run Unit Tests (No AWS Credentials Required)
+### 1. Run Unit & Integration Tests (No AWS Credentials Required)
 
 ```powershell
 .\.venv\Scripts\python.exe -m pytest -v
 ```
 
-### 2. Run the Discovery Scanner CLI
-
-Scan default region (`ap-south-1`) using the `ai-discovery-dev` AWS profile:
+Run only the Phase 6 validation suite (synthetic A-G scenarios, 10 agent behaviours, E2E pipeline):
 
 ```powershell
+.\.venv\Scripts\python.exe -m pytest -v tests/test_phase6_validation.py
+```
+
+### 2. Run the Discovery & Classification CLIs
+
+Phase 1 (Discovery):
+```powershell
 .\.venv\Scripts\python.exe -m backend.cli --profile ai-discovery-dev --regions ap-south-1
+```
+
+Phase 2 (AI Workload Classification on latest report):
+```powershell
+.\.venv\Scripts\python.exe -m backend.intelligence.pipeline --report reports/latest_report.json --profile ai-discovery-dev
 ```
 
 Scan multiple regions or a subset of services:
@@ -94,10 +104,17 @@ Reports are saved to `reports/discovery_report_<scan_id>.json` and `reports/late
 ```
 
 Available endpoints:
+- `GET /` (Interactive Observability & Governance Dashboard)
+- `POST /api/v1/platform/run` (Unified Phase 1 -> 2 -> 3 -> DB pipeline)
 - `POST /api/v1/discovery/scan`
 - `GET /api/v1/discovery/resources` (supports `scan_id`, `service`, `region`, `resource_type`, `limit`, `offset`)
 - `GET /api/v1/discovery/summary` (supports optional `scan_id`)
 - `GET /api/v1/discovery/scans/{scan_id}`
+- `POST /api/v1/workloads/analyze`
+- `GET /api/v1/workloads`, `GET /api/v1/workloads/{workload_id}`, `GET /api/v1/workloads/{workload_id}/evidence`
+- `GET /api/v1/agents`, `GET /api/v1/discovery/evidence-summary`
+- `POST /api/v1/governance/evaluate`, `GET /api/v1/governance/findings`, `GET /api/v1/governance/summary`
+- `POST /api/v1/agents/drift/analyze`, `GET /api/v1/agents/remediation`
 
 Example `POST /api/v1/discovery/scan` request body:
 

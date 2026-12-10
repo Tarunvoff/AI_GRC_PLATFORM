@@ -92,14 +92,16 @@ class AIClassifier:
     ) -> tuple[WorkloadClassification, list[str]]:
         if not evidence:
             # Never treat missing evidence as evidence of safety (non_ai).
-            runtime_inspected = (
-                coverage.application_telemetry_inspected or coverage.aws_audit_inspected
+            full_telemetry = (
+                coverage.resource_config_inspected
+                and coverage.application_telemetry_inspected
+                and coverage.aws_audit_inspected
             )
-            if coverage.resource_config_inspected and runtime_inspected and not coverage.partial_failures:
+            if full_telemetry and not coverage.partial_failures:
                 return (
                     WorkloadClassification.NON_AI,
                     [
-                        "No AI indicators found across inspected config and runtime/audit telemetry."
+                        "No AI indicators found across inspected config, application telemetry, and audit logs."
                     ],
                 )
             return (

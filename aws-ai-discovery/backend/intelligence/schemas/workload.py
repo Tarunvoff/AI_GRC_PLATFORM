@@ -21,6 +21,8 @@ class AgentBehaviourType(str, Enum):
     MULTI_STEP_EXECUTION = "multi_step_execution"
     DELEGATION_BETWEEN_AGENTS = "delegation_between_agents"
     EXTERNAL_SYSTEM_MODIFICATION = "external_system_modification"
+    FAILED_TOOL_EXECUTION = "failed_tool_execution"
+    HUMAN_APPROVAL = "human_approval"
 
 
 class ObservedBehaviour(BaseModel):

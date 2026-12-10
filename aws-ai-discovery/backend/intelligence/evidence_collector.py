@@ -65,8 +65,8 @@ _TELEMETRY_PATTERNS: tuple[tuple[str, re.Pattern[str], str], ...] = (
     ),
     (
         "agent_tool_execution_log",
-        re.compile(r"\b(tool_use|tool_calls|function_call|select_tool|tool_selected|delegate_to|agent_handoff)\b", re.I),
-        "Detected agent tool selection, invocation, or delegation event in application logs.",
+        re.compile(r"\b(tool_use|tool_calls|function_call|select_tool|tool_selected|delegate_to|agent_handoff|tool_error|tool_failed|human_approval|approval_required)\b", re.I),
+        "Detected agent tool selection, invocation, failure, approval, or delegation event in application logs.",
     ),
 )
 
@@ -578,9 +578,11 @@ class EvidenceCollector:
                 for wl in regional_workloads:
                     coverage_map[wl.workload_id].network_metadata_inspected = True
                     vpc_id = wl.metadata.get("vpc_id")
-                    matching = [
-                        fl for fl in flow_logs if not vpc_id or fl.get("ResourceId") == vpc_id
-                    ]
+                    matching = (
+                        [fl for fl in flow_logs if fl.get("ResourceId") == vpc_id]
+                        if vpc_id
+                        else []
+                    )
                     if matching:
                         self.registry.add_evidence(
                             EvidenceItem(
