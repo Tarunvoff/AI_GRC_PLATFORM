@@ -76,6 +76,28 @@ _DASHBOARD_HTML = """<!DOCTYPE html>
 
   <div class="card section">
     <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+      <h3 style="margin:0">Network Intelligence &amp; AI Destination Attribution</h3>
+      <span id="netCoverageBadge" class="badge sev-low">Visibility: unknown</span>
+    </div>
+    <div class="grid" style="margin-bottom:12px;">
+      <div class="card"><div class="label">Network Assets (ENIs)</div><div class="value" id="netAssets">-</div></div>
+      <div class="card"><div class="label">Observed Connections</div><div class="value" id="netConns">-</div></div>
+      <div class="card"><div class="label">Confirmed / Suspected AI</div><div class="value" id="netAiDest">-</div></div>
+      <div class="card"><div class="label">Anomalies / Possible Exfil</div><div class="value" id="netAnom">-</div></div>
+    </div>
+    <div id="netCoverageDetail" style="color:#94a3b8;font-size:0.85rem;margin-bottom:10px;">Run scan or /api/v1/network/analyze to populate network intelligence.</div>
+    <table>
+      <thead><tr><th>Destination</th><th>Classification</th><th>Provider</th><th>Connections</th><th>Bytes</th><th>Rationale</th></tr></thead>
+      <tbody id="netDestBody"><tr><td colspan="6" style="color:#94a3b8">No destinations observed.</td></tr></tbody>
+    </table>
+    <table style="margin-top:12px;">
+      <thead><tr><th>Severity</th><th>Finding Type</th><th>Target</th><th>Destination</th><th>MITRE ATLAS / OWASP</th><th>Explanation</th></tr></thead>
+      <tbody id="netFindingsBody"><tr><td colspan="6" style="color:#94a3b8">No network findings.</td></tr></tbody>
+    </table>
+  </div>
+
+  <div class="card section">
+    <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
       <h3 style="margin:0">Agent Execution Observability &amp; Causal Graph</h3>
       <button onclick="loadDemoTrace()" style="background:#475569;color:#f8fafc;">Load Synthetic Demo Trace</button>
     </div>
@@ -96,12 +118,18 @@ _DASHBOARD_HTML = """<!DOCTYPE html>
 
   <script>
     async function refresh() {
-      const [sumRes, wlRes, agRes, govRes, exRes] = await Promise.all([
+      const [sumRes, wlRes, agRes, govRes, exRes, netAssetRes, netConnRes, netDestRes, netAnomRes, netFindRes, netCovRes] = await Promise.all([
         fetch('/api/v1/discovery/summary'),
         fetch('/api/v1/workloads'),
         fetch('/api/v1/agents'),
         fetch('/api/v1/governance/findings'),
-        fetch('/api/v1/executions')
+        fetch('/api/v1/executions'),
+        fetch('/api/v1/network/assets'),
+        fetch('/api/v1/network/connections'),
+        fetch('/api/v1/network/destinations'),
+        fetch('/api/v1/network/anomalies'),
+        fetch('/api/v1/network/findings'),
+        fetch('/api/v1/network/coverage')
       ]);
       if (sumRes.ok) {
         const s = await sumRes.json();
@@ -141,6 +169,40 @@ _DASHBOARD_HTML = """<!DOCTYPE html>
         document.getElementById('executionsBody').innerHTML = ex.items.length
           ? ex.items.map(item => `<tr><td>${item.execution_id}</td><td>${item.agent_id}</td><td>${item.status}</td><td>${item.event_count}</td><td>${item.trace_id || 'missing'}</td><td>${(item.missing_telemetry||[]).join(', ') || 'none'}</td><td><button onclick="inspectGraph('${item.execution_id}')">View Causal Graph</button></td></tr>`).join('')
           : '<tr><td colspan="7">No executions recorded.</td></tr>';
+      }
+      if (netAssetRes && netAssetRes.ok) {
+        const na = await netAssetRes.json();
+        document.getElementById('netAssets').textContent = na.total;
+      }
+      if (netConnRes && netConnRes.ok) {
+        const nc = await netConnRes.json();
+        document.getElementById('netConns').textContent = nc.total;
+      }
+      if (netDestRes && netDestRes.ok) {
+        const nd = await netDestRes.json();
+        const conf = nd.items.filter(d => d.classification === 'confirmed_ai_endpoint').length;
+        const susp = nd.items.filter(d => d.classification === 'suspected_ai_endpoint').length;
+        document.getElementById('netAiDest').textContent = `${conf} / ${susp}`;
+        document.getElementById('netDestBody').innerHTML = nd.items.length
+          ? nd.items.map(d => `<tr><td>${d.destination}</td><td>${d.classification}</td><td>${d.provider_name || 'unattributed'}</td><td>${d.connection_count}</td><td>${d.total_bytes}</td><td>${(d.rationale||[])[0]||''}</td></tr>`).join('')
+          : '<tr><td colspan="6">No destinations observed.</td></tr>';
+      }
+      if (netAnomRes && netAnomRes.ok) {
+        const nan = await netAnomRes.json();
+        const exfil = nan.items.filter(a => a.anomaly_type === 'possible_data_exfiltration').length;
+        document.getElementById('netAnom').textContent = `${nan.total} / ${exfil}`;
+      }
+      if (netFindRes && netFindRes.ok) {
+        const nf = await netFindRes.json();
+        document.getElementById('netFindingsBody').innerHTML = nf.items.length
+          ? nf.items.map(f => `<tr><td><span class="badge sev-${f.severity}">${f.severity}</span></td><td>${f.finding_type}</td><td>${f.resource_or_workload_id}</td><td>${f.destination || '-'}</td><td>${f.mitre_atlas || f.owasp_mapping || 'none'}</td><td>${f.risk_explanation}</td></tr>`).join('')
+          : '<tr><td colspan="6">No network findings.</td></tr>';
+      }
+      if (netCovRes && netCovRes.ok) {
+        const ncov = await netCovRes.json();
+        document.getElementById('netCoverageBadge').textContent = `Visibility: ${ncov.visibility_status}`;
+        document.getElementById('netCoverageDetail').textContent =
+          `Missing sources: ${(ncov.missing_sources||[]).join(', ') || 'none'} | Incomplete workloads: ${(ncov.workloads_with_incomplete_visibility||[]).length}`;
       }
     }
 

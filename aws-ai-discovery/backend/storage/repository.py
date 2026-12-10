@@ -8,10 +8,28 @@ from sqlalchemy.orm import Session, sessionmaker
 from backend.discovery.schemas.resource import DiscoveryReport
 from backend.governance.schemas import GovernanceFinding
 from backend.intelligence.schemas.classification import ClassifiedWorkload
+from backend.network.schemas import (
+    AIProviderEntry,
+    NetworkAnomaly,
+    NetworkAsset,
+    NetworkBaseline,
+    NetworkCorrelationEdge,
+    NetworkDestination,
+    NetworkObservation,
+    NetworkSecurityFinding,
+)
 from backend.observability.schemas import ExecutionEvent
 from backend.storage.models import (
+    AIProviderIntelRecord,
     ExecutionEventRecord,
     GovernanceFindingRecord,
+    NetworkAnomalyRecord,
+    NetworkAssetRecord,
+    NetworkBaselineRecord,
+    NetworkCorrelationRecord,
+    NetworkDestinationRecord,
+    NetworkFindingRecord,
+    NetworkObservationRecord,
     ResourceRecord,
     ScanRecord,
     WorkloadRecord,
@@ -159,3 +177,133 @@ class DiscoveryRepository:
             if agent_id:
                 stmt = stmt.where(ExecutionEventRecord.agent_id == agent_id)
             return list(session.scalars(stmt).all())
+
+    def save_network_snapshot(
+        self,
+        *,
+        assets: list[NetworkAsset],
+        observations: list[NetworkObservation],
+        destinations: list[NetworkDestination],
+        providers: list[AIProviderEntry],
+        baselines: list[NetworkBaseline],
+        anomalies: list[NetworkAnomaly],
+        findings: list[NetworkSecurityFinding],
+        correlations: list[NetworkCorrelationEdge],
+    ) -> None:
+        """Persist Phase 8 network intelligence records idempotently (never storing synthetic obs in prod unless passed)."""
+        with self.session_factory() as session:
+            for a in assets:
+                session.merge(
+                    NetworkAssetRecord(
+                        asset_id=a.asset_id,
+                        vpc_id=a.vpc_id,
+                        subnet_id=a.subnet_id,
+                        eni_id=a.eni_id,
+                        private_ip=a.private_ip,
+                        public_ip=a.public_ip,
+                        workload_id=a.workload_id,
+                        mapping_confidence=a.mapping_confidence,
+                        uncertain=1 if a.uncertain else 0,
+                        region=a.region,
+                        observed_at=a.observed_at,
+                    )
+                )
+            for o in observations:
+                if o.is_synthetic:
+                    continue
+                session.merge(
+                    NetworkObservationRecord(
+                        observation_id=o.observation_id,
+                        source_type=o.source_type,
+                        workload_id=o.workload_id,
+                        interface_id=o.interface_id,
+                        src_ip=o.src_ip,
+                        dst_ip=o.dst_ip,
+                        dst_port=o.dst_port,
+                        bytes_transferred=o.bytes_transferred,
+                        query_name=o.query_name,
+                        action=o.action,
+                        start_time=o.start_time,
+                        is_synthetic=0,
+                    )
+                )
+            for d in destinations:
+                session.merge(
+                    NetworkDestinationRecord(
+                        destination_id=d.destination_id,
+                        destination=d.destination,
+                        classification=d.classification.value,
+                        provider_name=d.provider_name,
+                        confidence=d.confidence,
+                        total_bytes=d.total_bytes,
+                        connection_count=d.connection_count,
+                    )
+                )
+            for p in providers:
+                session.merge(
+                    AIProviderIntelRecord(
+                        provider_id=p.provider_id,
+                        provider_name=p.provider_name,
+                        domain_patterns=p.domain_patterns,
+                        service_category=p.service_category,
+                        intelligence_source=p.intelligence_source,
+                        last_updated=p.last_updated,
+                    )
+                )
+            for b in baselines:
+                session.merge(
+                    NetworkBaselineRecord(
+                        workload_id=b.workload_id,
+                        sample_count=b.sample_count,
+                        median_bytes=b.median_bytes,
+                        mad_bytes=b.mad_bytes,
+                        known_destinations=b.known_destinations,
+                    )
+                )
+            for an in anomalies:
+                session.merge(
+                    NetworkAnomalyRecord(
+                        anomaly_id=an.anomaly_id,
+                        anomaly_type=an.anomaly_type,
+                        workload_id=an.workload_id,
+                        destination=an.destination,
+                        confidence=an.confidence,
+                        explanation=an.explanation,
+                        time_window=an.time_window,
+                    )
+                )
+            for f in findings:
+                session.merge(
+                    NetworkFindingRecord(
+                        finding_id=f.finding_id,
+                        finding_type=f.finding_type,
+                        resource_or_workload_id=f.resource_or_workload_id,
+                        destination=f.destination,
+                        severity=f.severity,
+                        confidence=f.confidence,
+                        mitre_atlas=f.mitre_atlas,
+                        owasp_mapping=f.owasp_mapping,
+                        detected_at=f.detected_at,
+                    )
+                )
+            for c in correlations:
+                session.merge(
+                    NetworkCorrelationRecord(
+                        correlation_id=c.correlation_id,
+                        agent_id=c.agent_id,
+                        execution_id=c.execution_id,
+                        workload_id=c.workload_id,
+                        eni_id=c.eni_id,
+                        destination=c.destination,
+                        confidence=c.confidence,
+                    )
+                )
+            session.commit()
+
+    def list_network_assets(self) -> list[NetworkAssetRecord]:
+        with self.session_factory() as session:
+            return list(session.scalars(select(NetworkAssetRecord)).all())
+
+    def list_network_findings(self) -> list[NetworkFindingRecord]:
+        with self.session_factory() as session:
+            return list(session.scalars(select(NetworkFindingRecord)).all())

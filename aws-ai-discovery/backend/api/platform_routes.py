@@ -16,6 +16,7 @@ from backend.discovery.scanner import DiscoveryScanner
 from backend.discovery.schemas.resource import ScanRequest
 from backend.governance.risk_engine import GovernanceRiskEngine
 from backend.intelligence.pipeline import IntelligencePipeline
+from backend.network.pipeline import NetworkIntelligencePipeline
 from backend.observability.ingestor import ExecutionIngestor
 
 router = APIRouter(prefix="/api/v1/platform", tags=["Platform"])
@@ -85,6 +86,16 @@ def run_full_platform_pipeline(
     if obs_store is not None and obs_events:
         obs_store.add_events(obs_events)
 
+    net_store = getattr(request.app.state, "network_store", None)
+    net_summary = None
+    if net_store is not None:
+        net_summary = NetworkIntelligencePipeline(store=net_store).run(
+            session_manager=intel_sm,
+            report=report,
+            workloads=workloads,
+            execution_events=obs_events,
+        )
+
     repo = getattr(request.app.state, "repository", None)
     if repo is not None:
         repo.save_scan_report(report)
@@ -92,6 +103,17 @@ def run_full_platform_pipeline(
         repo.save_findings(gov_summary.findings)
         if obs_events:
             repo.save_execution_events(obs_events)
+        if net_store is not None:
+            repo.save_network_snapshot(
+                assets=list(net_store.assets.values()),
+                observations=list(net_store.observations.values()),
+                destinations=list(net_store.destinations.values()),
+                providers=net_store.provider_registry.list_providers(),
+                baselines=list(net_store.baselines.values()),
+                anomalies=list(net_store.anomalies.values()),
+                findings=list(net_store.findings.values()),
+                correlations=list(net_store.correlations.values()),
+            )
 
     return {
         "scan_id": report.scan_id,
@@ -104,4 +126,5 @@ def run_full_platform_pipeline(
         "execution_events_ingested": len(obs_events),
         "governance_findings": gov_summary.total_findings,
         "governance_by_severity": gov_summary.counts_by_severity,
+        "network_summary": net_summary,
     }
