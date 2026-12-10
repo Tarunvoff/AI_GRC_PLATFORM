@@ -18,8 +18,9 @@ env/
 *.pem
 *.key
 
-# Local discovery reports
+# Local discovery reports & dev database
 reports/
+*.db
 
 # IDE / OS
 .vscode/
