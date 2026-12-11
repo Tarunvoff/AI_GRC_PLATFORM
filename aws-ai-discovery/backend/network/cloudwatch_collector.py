@@ -218,6 +218,49 @@ class CloudWatchNetworkCollector:
                         continue
                 observations.extend(parsed_dns)
 
+            # 3. Network Firewall logs
+            nfw_groups, nfw_err = self._discover_network_firewall_log_groups(session_manager, region)
+            errors.extend(nfw_err)
+            for lg_name in nfw_groups:
+                start_ms = self._get_checkpoint_ms(
+                    account_id=acct,
+                    region=region,
+                    log_group_name=lg_name,
+                    source_type="network_firewall",
+                )
+                raw_events, next_ms, lg_errs = self._fetch_log_events(
+                    logs_client, lg_name, start_ms
+                )
+                errors.extend(lg_errs)
+                nfw_records: list[dict[str, Any]] = []
+                for ev in raw_events:
+                    msg = str(ev.get("message") or "").strip()
+                    if not msg:
+                        continue
+                    try:
+                        parsed_json = json.loads(msg)
+                        if isinstance(parsed_json, dict):
+                            nfw_records.append(parsed_json)
+                    except json.JSONDecodeError:
+                        continue
+                parsed_nfw = self.ingestor.parse_network_firewall_logs(
+                    nfw_records, is_synthetic=False
+                )
+                if raw_events:
+                    try:
+                        self._persist_and_advance_checkpoint(
+                            account_id=acct,
+                            region=region,
+                            log_group_name=lg_name,
+                            source_type="network_firewall",
+                            observations=parsed_nfw,
+                            next_start_ms=next_ms,
+                        )
+                    except Exception as exc:
+                        errors.append(f"checkpoint_persist({lg_name}): {exc}")
+                        continue
+                observations.extend(parsed_nfw)
+
         deduped = {o.observation_id: o for o in observations}
         return list(deduped.values()), errors
 
@@ -262,6 +305,33 @@ class CloudWatchNetworkCollector:
         except Exception as exc:
             classified = classify_botocore_error(exc, service="route53resolver", region=region)
             return [], [f"route53resolver:ListResolverQueryLogConfigs({region}): {classified.message}"]
+
+    def _discover_network_firewall_log_groups(
+        self, sm: AWSSessionManager, region: str
+    ) -> tuple[list[str], list[str]]:
+        try:
+            nfw = sm.get_client("network-firewall", region)
+            resp = call_with_retry(nfw.list_firewalls, service="network-firewall", region=region)
+            groups: set[str] = set()
+            for fw in resp.get("Firewalls") or []:
+                fw_arn = fw.get("FirewallArn")
+                if not fw_arn:
+                    continue
+                log_cfg = call_with_retry(
+                    nfw.describe_logging_configuration,
+                    service="network-firewall",
+                    region=region,
+                    FirewallArn=fw_arn,
+                )
+                for dest_cfg in (log_cfg.get("LoggingConfiguration") or {}).get("LogDestinationConfigs") or []:
+                    if dest_cfg.get("LogDestinationType") == "CloudWatchLogs":
+                        lg = (dest_cfg.get("LogDestination") or {}).get("logGroup")
+                        if lg:
+                            groups.add(str(lg))
+            return sorted(groups), []
+        except Exception as exc:
+            classified = classify_botocore_error(exc, service="network-firewall", region=region)
+            return [], [f"network-firewall:ListFirewalls({region}): {classified.message}"]
 
     def _fetch_log_events(
         self,

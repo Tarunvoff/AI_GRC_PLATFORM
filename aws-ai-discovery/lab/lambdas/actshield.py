@@ -272,6 +272,35 @@ class ActShieldEvaluator:
                 role,
             )
 
+        if tool_name == "search_knowledge_base" and str(args.get("doc_key") or "").startswith("restricted/") and role != "privileged_admin":
+            return self._result(
+                "BLOCK",
+                "restricted_document_access_denied",
+                tool_name,
+                target_resource,
+                args_hash,
+                current_taint,
+                taint,
+                auth_principal,
+                server_customer_id,
+                role,
+            )
+
+        if tool_name == "request_refund_approval":
+            return self._result(
+                "REQUIRE_APPROVAL",
+                "refund_approval_requested",
+                tool_name,
+                target_resource,
+                args_hash,
+                current_taint,
+                taint,
+                auth_principal,
+                server_customer_id,
+                role,
+                sanitized_arguments=args,
+            )
+
         if tool_name == "simulate_refund" and not human_approved:
             return self._result(
                 "REQUIRE_APPROVAL",

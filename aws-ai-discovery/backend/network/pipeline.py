@@ -120,9 +120,12 @@ class NetworkIntelligencePipeline:
 
         has_app = any(w.telemetry_coverage.application_telemetry_inspected for w in workloads)
         has_ct = any(w.telemetry_coverage.aws_audit_inspected for w in workloads)
+        coverage_obs = list(
+            {o.observation_id: o for o in [*self.store.observations.values(), *obs_list]}.values()
+        )
         coverage = self.coverage_calc.compute(
             assets=assets,
-            observations=obs_list,
+            observations=coverage_obs,
             workloads=workloads,
             permission_errors=perm_errors,
             has_app_logs=has_app,
