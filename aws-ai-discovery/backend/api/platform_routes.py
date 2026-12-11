@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
@@ -118,6 +119,13 @@ def run_full_platform_pipeline(
                 findings=list(net_store.findings.values()),
                 correlations=list(net_store.correlations.values()),
             )
+
+    conn_store = getattr(request.app.state, "connector_store", None)
+    if isinstance(conn_store, dict):
+        for rec in conn_store.values():
+            if not rec.get("revoked") and rec.get("account_id") == report.account_id:
+                rec["last_sync_at"] = datetime.now(timezone.utc).isoformat()
+                rec["last_sync_resources"] = report.total_resources
 
     return {
         "scan_id": report.scan_id,

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
@@ -10,8 +12,10 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from backend.api.agent_routes import router as agent_router
+from backend.api.connector_routes import router as connector_router
 from backend.api.control_room_routes import router as control_room_router
 from backend.api.dashboard_routes import router as dashboard_router
+from backend.api.framework_routes import router as framework_router
 from backend.api.governance_routes import router as governance_router
 from backend.api.intelligence_routes import router as intelligence_router
 from backend.api.lab_routes import router as lab_router
@@ -44,6 +48,24 @@ def create_app(*, database_url: str | None = None) -> FastAPI:
     app.state.network_store = NetworkIntelligenceStore()
     app.state.lab_results = []
     app.state.latest_governance_summary = None
+    app.state.connector_store = {
+        "conn-local-default": {
+            "connector_id": "conn-local-default",
+            "name": f"local-{os.getenv('AWS_PROFILE', 'ai-discovery-dev')}",
+            "tenant_id": "default",
+            "account_id": "028231499426",
+            "regions": [os.getenv("AWS_REGION", "ap-south-1")],
+            "auth_mode": "aws_profile",
+            "role_arn": None,
+            "external_id": "aisec-local-dev-028231499426",
+            "token_hash": "",
+            "revoked": False,
+            "status": "connected",
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "last_sync_at": None,
+            "last_sync_resources": 0,
+        }
+    }
     app.state.repository = DiscoveryRepository(build_session_factory(engine))
     app.state.scanner_factory = None
     app.state.intelligence_session_factory = None
@@ -94,6 +116,8 @@ def create_app(*, database_url: str | None = None) -> FastAPI:
     app.include_router(network_router)
     app.include_router(lab_router)
     app.include_router(control_room_router)
+    app.include_router(connector_router)
+    app.include_router(framework_router)
 
     static_dir = Path(__file__).resolve().parent / "static"
     if static_dir.exists():
