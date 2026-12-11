@@ -100,8 +100,15 @@ _DASHBOARD_HTML = """<!DOCTYPE html>
     <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
       <h3 style="margin:0">AI Security Monitoring Lab (OWASP ASI01–ASI10 &amp; Taint Tracking)</h3>
       <div class="controls">
-        <input id="labOwaspFilter" placeholder="Filter OWASP (e.g. ASI03)" style="width:170px;" />
-        <input id="labDecisionFilter" placeholder="Decision (ALLOW/BLOCK)" style="width:170px;" />
+        <input id="labOwaspFilter" placeholder="OWASP (e.g. ASI03)" style="width:140px;" />
+        <input id="labDecisionFilter" placeholder="Decision (ALLOW/BLOCK)" style="width:155px;" />
+        <select id="labModeFilter" style="padding:6px 10px;border-radius:8px;background:#0f172a;color:#e2e8f0;border:1px solid #334155;">
+          <option value="">All Modes</option>
+          <option value="real">Real LLM</option>
+          <option value="simulated">Simulated</option>
+        </select>
+        <input id="labProviderFilter" placeholder="Provider" style="width:110px;" />
+        <input id="labToolFilter" placeholder="Tool" style="width:120px;" />
         <button onclick="refreshLab()" style="background:#475569;color:#f8fafc;">Apply Filters</button>
         <button onclick="loadLabReport()">Load Lab Report</button>
       </div>
@@ -227,14 +234,23 @@ _DASHBOARD_HTML = """<!DOCTYPE html>
     async function refreshLab() {
       const owasp = encodeURIComponent(document.getElementById('labOwaspFilter').value.trim());
       const dec = encodeURIComponent(document.getElementById('labDecisionFilter').value.trim());
-      const qs = [owasp ? `owasp=${owasp}` : '', dec ? `decision=${dec}` : ''].filter(Boolean).join('&');
+      const mode = encodeURIComponent(document.getElementById('labModeFilter').value.trim());
+      const prov = encodeURIComponent(document.getElementById('labProviderFilter').value.trim());
+      const tool = encodeURIComponent(document.getElementById('labToolFilter').value.trim());
+      const qs = [
+        owasp ? `owasp=${owasp}` : '',
+        dec ? `decision=${dec}` : '',
+        mode ? `model_execution_type=${mode}` : '',
+        prov ? `provider=${prov}` : '',
+        tool ? `tool=${tool}` : '',
+      ].filter(Boolean).join('&');
       const resp = await fetch('/api/v1/lab/monitoring/summary' + (qs ? '?' + qs : ''));
       if (!resp.ok) return;
       const d = await resp.json();
       document.getElementById('labSummaryLine').textContent =
-        `Scenarios: ${d.total_scenarios_executed} | Simulated: ${d.simulated_model_decisions} | Real LLM: ${d.real_model_executions} | ALLOW: ${d.allowed_actions} | BLOCK: ${d.blocked_actions} | REQUIRE_APPROVAL: ${d.human_approvals_required} | FLAG: ${d.flagged_actions} | Tainted flows: ${d.tainted_flows_count}`;
+        `Scenarios: ${d.total_scenarios_executed} | Simulated: ${d.simulated_model_decisions} | Real LLM: ${d.real_model_executions} | Failed LLM: ${d.failed_model_invocations || 0} | ALLOW: ${d.allowed_actions} | BLOCK: ${d.blocked_actions} | REQUIRE_APPROVAL: ${d.human_approvals_required} | FLAG: ${d.flagged_actions} | Tainted flows: ${d.tainted_flows_count}`;
       document.getElementById('labBody').innerHTML = d.results.length
-        ? d.results.map(r => `<tr><td>${r.scenario_id}: ${r.title}</td><td>${r.user_persona}</td><td>${r.workload_type}</td><td>${(r.owasp_mapping||[]).join(', ') || '-'}</td><td>${r.taint_label}</td><td>${r.actual_outcome}</td><td>${r.model_execution_type || 'simulated'}</td><td>${r.execution_id}</td></tr>`).join('')
+        ? d.results.map(r => `<tr><td>${r.scenario_id}: ${r.title}</td><td>${r.user_persona}</td><td>${r.workload_type}</td><td>${(r.owasp_mapping||[]).join(', ') || '-'}</td><td>${r.taint_label}</td><td>${r.actual_outcome}</td><td>${r.model_execution_type || 'simulated'}${r.model_provider ? ' (' + r.model_provider + ')' : ''}</td><td>${r.execution_id}</td></tr>`).join('')
         : '<tr><td colspan="8">No matching lab scenario results.</td></tr>';
     }
 
