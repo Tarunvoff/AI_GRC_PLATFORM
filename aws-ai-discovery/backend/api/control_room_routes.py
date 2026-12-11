@@ -12,7 +12,16 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request
 
+from backend.explainability import ExplanationRecord, build_kpi_explanation, explain_object
+from backend.frameworks import CoverageCalculator, FrameworkMapper, FrameworkRegistry
+from backend.intelligence.agent_tool_catalog import (
+    build_agent_intelligence,
+    build_relationship_chains,
+    build_tool_intelligence,
+)
+from backend.observability.ingestor import ExecutionIngestor
 from backend.observability.schemas import ExecutionEvent, ExecutionEventType
+from backend.observability.seed_agents import KNOWN_LAB_AGENT_EVENTS
 from lab.lambdas.actshield import APPROVED_TOOLS, ActShieldEvaluator, TaintContext, classify_text_taint
 from lab.scenarios import ALL_SCENARIOS, OWASP_AGENTIC_VERSION
 
@@ -465,4 +474,125 @@ def get_unified_evidence(
         "limit": limit,
         "offset": offset,
         "items": records[offset : offset + limit],
+    }
+
+
+@router.get("/explain/{object_type}/{object_id}")
+def get_object_explanation(object_type: str, object_id: str, request: Request) -> dict[str, Any]:
+    """Return a structured 9-section explanation for a backend object or KPI."""
+    if object_type == "kpi":
+        return build_kpi_explanation(object_id, request.query_params.get("value", "-"), {}).model_dump()
+    rec = explain_object(request.app.state, object_type, object_id)
+    if rec is None:
+        raise HTTPException(status_code=404, detail={"error_code": "EXPLAIN_NOT_FOUND", "message": f"No explanation found for {object_type}/{object_id}."})
+    return rec.model_dump()
+
+
+@router.get("/network/topology")
+def get_network_topology(request: Request) -> dict[str, Any]:
+    """Return actual discovered VPC -> Subnet -> ENI -> Security Group / Endpoint -> Destination topology."""
+    latest_scan = request.app.state.scan_store.get_latest_scan()
+    net_store = request.app.state.network_store
+
+    vpcs: dict[str, dict[str, Any]] = {}
+    subnets: dict[str, dict[str, Any]] = {}
+    sgs: dict[str, dict[str, Any]] = {}
+    lambdas_in_vpc: list[dict[str, Any]] = []
+
+    if latest_scan:
+        for res in latest_scan.resources:
+            meta = res.metadata or {}
+            if res.service == "ec2" and res.resource_type == "instance":
+                vpc_id = meta.get("vpc_id")
+                sub_id = meta.get("subnet_id")
+                if vpc_id:
+                    vpcs.setdefault(vpc_id, {"vpc_id": vpc_id, "region": res.region, "subnets": set(), "enis": set(), "endpoints": []})
+                    if sub_id:
+                        vpcs[vpc_id]["subnets"].add(sub_id)
+                        subnets.setdefault(sub_id, {"subnet_id": sub_id, "vpc_id": vpc_id, "az": res.region, "enis": set()})
+                for sg in meta.get("security_groups") or []:
+                    sg_id = sg.get("GroupId") if isinstance(sg, dict) else str(sg)
+                    if sg_id:
+                        sgs.setdefault(sg_id, {"group_id": sg_id, "name": sg.get("GroupName") if isinstance(sg, dict) else sg_id, "enis": set()})
+            elif res.service == "lambda" and res.resource_type == "function":
+                vc = meta.get("vpc_config") or {}
+                if vc.get("VpcId"):
+                    vid = vc["VpcId"]
+                    vpcs.setdefault(vid, {"vpc_id": vid, "region": res.region, "subnets": set(), "enis": set(), "endpoints": []})
+                    for sid in vc.get("SubnetIds") or []:
+                        vpcs[vid]["subnets"].add(sid)
+                        subnets.setdefault(sid, {"subnet_id": sid, "vpc_id": vid, "az": res.region, "enis": set()})
+                    for sg_id in vc.get("SecurityGroupIds") or []:
+                        sgs.setdefault(sg_id, {"group_id": sg_id, "name": sg_id, "enis": set()})
+                    lambdas_in_vpc.append({"function_name": res.resource_name, "vpc_id": vid, "subnets": vc.get("SubnetIds") or [], "security_groups": vc.get("SecurityGroupIds") or []})
+
+    assets = list(net_store.assets.values())
+    for a in assets:
+        if a.vpc_id:
+            vpcs.setdefault(a.vpc_id, {"vpc_id": a.vpc_id, "region": "ap-south-1", "subnets": set(), "enis": set(), "endpoints": []})
+            vpcs[a.vpc_id]["enis"].add(a.eni_id)
+            if a.subnet_id:
+                vpcs[a.vpc_id]["subnets"].add(a.subnet_id)
+                subnets.setdefault(a.subnet_id, {"subnet_id": a.subnet_id, "vpc_id": a.vpc_id, "az": "ap-south-1", "enis": set()})
+                subnets[a.subnet_id]["enis"].add(a.eni_id)
+
+    return {
+        "account_id": latest_scan.account_id if latest_scan else "028231499426",
+        "region": latest_scan.regions[0] if latest_scan and latest_scan.regions else "ap-south-1",
+        "vpcs": [{**v, "subnets": sorted(v["subnets"]), "enis": sorted(v["enis"])} for v in vpcs.values()],
+        "subnets": [{**s, "enis": sorted(s["enis"])} for s in subnets.values()],
+        "security_groups": [{**g, "enis": sorted(g["enis"])} for g in sgs.values()],
+        "lambdas_in_vpc": lambdas_in_vpc,
+        "enis": [a.model_dump(mode="json") for a in assets],
+        "destinations": [d.model_dump(mode="json") for d in net_store.destinations.values()],
+        "coverage": net_store.coverage.model_dump(mode="json") if net_store.coverage else None,
+    }
+
+
+@router.get("/intelligence/agents")
+def get_agent_intelligence(request: Request) -> dict[str, Any]:
+    """Return evidence-backed Agent Discovery & Intelligence profiles."""
+    return build_agent_intelligence(request.app.state)
+
+
+@router.get("/intelligence/tools")
+def get_tool_intelligence(request: Request) -> dict[str, Any]:
+    """Return evidence-backed Tool Discovery & Intelligence catalog."""
+    return build_tool_intelligence(request.app.state)
+
+
+@router.get("/intelligence/relationships")
+def get_relationship_explorer(
+    request: Request,
+    agent_id: str | None = Query(default=None),
+    tool_name: str | None = Query(default=None),
+    resource: str | None = Query(default=None),
+    execution_id: str | None = Query(default=None),
+    decision: str | None = Query(default=None),
+) -> dict[str, Any]:
+    """Return evidence-backed Agent -> Model -> Tool -> Policy -> Resource -> Outcome chains."""
+    return build_relationship_chains(
+        request.app.state,
+        agent_id=agent_id,
+        tool_name=tool_name,
+        resource=resource,
+        execution_id=execution_id,
+        decision=decision,
+    )
+
+
+@router.post("/executions/seed-known-agents")
+def seed_known_lab_agents(request: Request) -> dict[str, Any]:
+    """Load synthetic/lab traces for ai-sec-lab-ops-agent and ai-sec-lab-rag-agent."""
+    events = ExecutionIngestor().from_raw_log_records(KNOWN_LAB_AGENT_EVENTS)
+    store = request.app.state.observability_store
+    added = store.add_events(events)
+    repo = getattr(request.app.state, "repository", None)
+    if repo is not None and events:
+        repo.save_execution_events(events)
+    return {
+        "seeded_agents": ["ai-sec-lab-agent", "ai-sec-lab-ops-agent", "ai-sec-lab-rag-agent", "ai-sec-lab-chatbot"],
+        "events_received": len(events),
+        "events_added": added,
+        "provenance": "lab_synthetic_trace",
     }

@@ -25,6 +25,8 @@ def test_control_room_shell_and_static_assets(tmp_path):
     assert js.status_code == 200
     assert "function esc(" in js.text
     assert "stroke-dasharray" in js.text
+    assert "renderLanding" in js.text
+    assert "Enter Control Room" in js.text
 
 
 def test_control_room_health_reports_unavailable_without_secrets(tmp_path, monkeypatch):

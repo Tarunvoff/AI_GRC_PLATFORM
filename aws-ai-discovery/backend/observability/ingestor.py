@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from typing import Any
 
 from backend.intelligence.schemas.classification import (
@@ -49,7 +50,7 @@ class ExecutionIngestor:
                         event_type=mapped_type,
                         timestamp=ev.observed_at,
                         model_provider=self._infer_provider(ev),
-                        tool_name=str(ev.details.get("matched_indicator"))
+                        tool_name=self._extract_tool_name(ev)
                         if mapped_type == ExecutionEventType.TOOL_INVOKED
                         else None,
                         target_resource=ev.resource_id,
@@ -79,6 +80,38 @@ class ExecutionIngestor:
                 }
             normalized.append(ExecutionEvent.model_validate(rec))
         return normalized
+
+    _GENERIC_TOOL_KEYWORDS = frozenset(
+        {
+            "tool_use",
+            "tool_calls",
+            "function_call",
+            "select_tool",
+            "tool_selected",
+            "delegate_to",
+            "agent_handoff",
+            "tool_error",
+            "tool_failed",
+            "human_approval",
+            "approval_required",
+        }
+    )
+    _TOOL_NAME_RE = re.compile(r'"tool_name"\s*:\s*"([a-zA-Z0-9_.-]+)"')
+
+    @classmethod
+    def _extract_tool_name(cls, ev: EvidenceItem) -> str | None:
+        """Extract the real tool name instead of generic regex keywords like 'tool_selected'."""
+        explicit = ev.details.get("tool_name") or ev.details.get("tool")
+        if explicit and str(explicit).lower() not in cls._GENERIC_TOOL_KEYWORDS:
+            return str(explicit)
+        for text in (str(ev.details.get("sample_message") or ""), str(ev.summary or "")):
+            m = cls._TOOL_NAME_RE.search(text)
+            if m and m.group(1).lower() not in cls._GENERIC_TOOL_KEYWORDS:
+                return m.group(1)
+        ind = ev.details.get("matched_indicator")
+        if ind and str(ind).lower() not in cls._GENERIC_TOOL_KEYWORDS:
+            return str(ind)
+        return "unspecified_tool"
 
     @staticmethod
     def _map_signal_to_event_type(ev: EvidenceItem) -> ExecutionEventType | None:

@@ -162,12 +162,28 @@ def deploy_workloads(profile: str = PROFILE, region: str = REGION) -> dict[str, 
         handler="agent_handler.lambda_handler",
         zip_bytes=_zip_single_file(base / "agent_handler.py"),
     )
+    ops_agent_arn = _upsert_lambda(
+        lam,
+        name="ai-sec-lab-ops-agent",
+        role_arn=f"arn:aws:iam::{ACCOUNT_ID}:role/ai-sec-lab-agent-role",
+        handler="ops_agent_handler.lambda_handler",
+        zip_bytes=_zip_single_file(base / "ops_agent_handler.py"),
+    )
+    rag_agent_arn = _upsert_lambda(
+        lam,
+        name="ai-sec-lab-rag-agent",
+        role_arn=f"arn:aws:iam::{ACCOUNT_ID}:role/ai-sec-lab-agent-role",
+        handler="rag_agent_handler.lambda_handler",
+        zip_bytes=_zip_single_file(base / "rag_agent_handler.py"),
+    )
     endpoint = _ensure_http_api(apigw, lam, chatbot_arn, agent_arn)
     harden_apigw(profile=profile, region=region)
     return {
         "chatbot_arn": chatbot_arn,
         "tool_arn": tool_arn,
         "agent_arn": agent_arn,
+        "ops_agent_arn": ops_agent_arn,
+        "rag_agent_arn": rag_agent_arn,
         "api_endpoint": endpoint,
     }
 

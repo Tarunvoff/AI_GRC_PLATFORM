@@ -1,49 +1,77 @@
-# AWS AI Resource Discovery Engine
+# AWS AI Discovery, Observability, Governance & Security Control Room
 
-Modular, read-only AWS resource discovery engine for the **AWS AI Discovery, Observability and Governance Platform**. Inventories resources across 9 AWS services, normalizes them into a unified JSON schema, isolates per-service failures, and exposes both a CLI and FastAPI endpoints.
+An enterprise-grade, **read-only AWS AI Discovery, Observability, Governance & Security Control Room** with an isolated **AWS AI Security Lab**, **ActShield** runtime policy enforcement, **MITRE ATT&CK / MITRE ATLAS / OWASP** framework mapping, and a reusable **`ai-sec-connector`** Python SDK & CLI.
+
+> **Read-Only AWS Guarantee:** All discovery, governance, drift, network intelligence, and remediation advisory features are strictly read-only. The platform never modifies your AWS infrastructure or IAM policies — it only discovers, correlates, explains, and suggests. Runtime policy enforcement (`ALLOW`, `BLOCK`, `FLAG`, `REQUIRE_APPROVAL`) operates only inside the isolated `ai-sec-lab-*` test boundary.
+
+---
+
+## Core Product Capabilities
+
+1. **Multi-Service AWS Resource Discovery (`backend/discovery/`)**
+   - Read-only discovery across **9 AWS services**: Lambda (env-var values redacted), Amazon Bedrock, Amazon SageMaker, EC2, ECS, EKS, S3 (metadata only, no object contents), CloudWatch Logs, and CloudTrail.
+   - Supports local AWS profiles (`ai-discovery-dev`), multi-region scanning, boto3 & manual pagination, exponential backoff, and cross-account STS `AssumeRole` with `ExternalId`.
+
+2. **Evidence-Driven AI Workload & Agent Classification (`backend/intelligence/`)**
+   - Distinguishes `confirmed_ai_agent`, `suspected_ai_agent`, `confirmed_ai_application`, `suspected_ai_application`, `non_ai`, and `unknown`.
+   - Incomplete telemetry never defaults to `non_ai`; environment variable names alone never confirm AI usage.
+
+3. **Agent Discovery, Tool Intelligence & Relationship Explorer (`backend/intelligence/agent_tool_catalog.py`)**
+   - **Agent Intelligence**: Dynamic profiles covering Identity (Lambda/ARN/IAM/VPC), Model Intelligence (`real` vs `simulated`), strictly separated tool lifecycle stages (**Discovered vs Registered vs Selected vs Invoked vs Succeeded vs Failed vs Blocked vs Approval-Required**), evidence-backed resource access, and activity timelines.
+   - **Tool Intelligence**: Searchable catalog with schemas, permissions, categories, and runtime invocation/outcome counts.
+   - **Relationship Explorer**: Filterable `Agent / Chatbot -> Model -> Tool -> Policy Decision -> AWS Resource -> Outcome` chains.
+
+4. **Execution Explorer & Causal Graph (`backend/observability/`)**
+   - **Combined Causal Map**: Unified left-to-right graph showing both **AI Agents** (`ai-sec-lab-agent`, `ai-sec-lab-ops-agent`, `ai-sec-lab-rag-agent`) and **Non-Agent Chatbots** (`ai-sec-lab-chatbot`), with click-to-reveal causal lines per workload.
+   - **Grouped Invocations & Human-Readable Telemetry Gaps**: Consolidates repeated tool/action/outcome nodes (`· Nx`) and translates technical gaps (`missing_trace_id`, `missing_terminal_execution_event`) into plain-language impact explanations.
+
+5. **Persistent 3-Part Contextual Explainability Inspector (`backend/explainability.py`, `backend/static/control_room.*`)**
+   - Docked, collapsible, drag-resizable right-hand inspector across every view.
+   - Explains KPI cards, table rows, graph nodes/edges, ActShield rules, network assets, governance findings, and attack scenarios with structured **Overview**, **What is this?**, **Why does it matter?**, **How was it detected?**, **Observed evidence**, **Security interpretation**, and **Raw JSON**.
+
+6. **ActShield Policy Center & Taint Tracking (`lab/lambdas/actshield.py`, `backend/security_lab/`)**
+   - Independent 8-stage evaluation pipeline (Schema -> Identity -> Customer Ownership -> Tool Allowlist -> Taint Assessment -> SSRF/Network Guard -> Final Decision).
+   - 23 SAFE & TAINT attack scenarios + Milestone 11A live `ollama` (`qwen2.5:7b`) + live AWS Lambda `ai-sec-lab-tool-runner` validation.
+
+7. **Network Intelligence (`backend/network/`)**
+   - Live CloudWatch VPC Flow Logs + Route 53 Resolver DNS ingestion, direction-aware CIDR port analysis, ENI-to-workload correlation, and versioned AI provider attribution (`confirmed_ai_endpoint`, `suspected_ai_endpoint`, `general_cloud_endpoint`, `unknown_endpoint`).
+
+8. **Threat Frameworks, L0–L4 Coverage & Reusable Connector SDK (`backend/frameworks/`, `sdk/ai-sec-connector/`)**
+   - Integrates **MITRE ATT&CK Enterprise 20.1**, **MITRE ATLAS 2026.11**, **OWASP LLM 2026**, and **OWASP Agentic 2026** with an evidence-backed **L0–L4 Coverage Model**.
+   - Standalone `ai-sec-connector` Python package & `ai-sec` CLI for multi-account AWS onboarding.
+
+---
 
 ## Architecture
 
-```
+```text
 aws-ai-discovery/
 ├── backend/
-│   ├── main.py                     # FastAPI application entrypoint
-│   ├── cli.py                      # Local CLI runner
-│   ├── api/
-│   │   └── routes.py               # /api/v1/discovery/* endpoints
-│   └── discovery/
-│       ├── aws_session.py          # Profile + STS AssumeRole (ExternalId) session manager
-│       ├── scanner.py              # Multi-region orchestrator & JSON report writer
-│       ├── store.py                # Thread-safe in-memory scan store
-│       ├── pagination.py           # Boto3 paginators, manual pagination, exponential backoff
-│       ├── normalizer.py           # Common NormalizedResource schema helpers
-│       ├── exceptions.py           # Typed AWS error classification
-│       ├── logging_config.py       # Structured JSON logging with credential redaction
-│       ├── schemas/
-│       │   └── resource.py         # Pydantic v2 models
-│       └── services/
-│           ├── base.py
-│           ├── lambda_discovery.py
-│           ├── bedrock_discovery.py
-│           ├── sagemaker_discovery.py
-│           ├── ec2_discovery.py
-│           ├── ecs_discovery.py
-│           ├── eks_discovery.py
-│           ├── s3_discovery.py
-│           ├── cloudwatch_discovery.py
-│           └── cloudtrail_discovery.py
-├── tests/
-│   ├── conftest.py
-│   ├── test_services.py
-│   ├── test_scanner_and_resilience.py
-│   └── test_api.py
-├── requirements.txt
-└── test.py
+│   ├── main.py                      # FastAPI Control Room & API entrypoint
+│   ├── explainability.py            # Contextual ExplanationRecord engine
+│   ├── api/                         # REST APIs + Control Room HTML shell (/)
+│   ├── discovery/                   # 9-service read-only AWS scanner
+│   ├── intelligence/                # Classifier, evidence registry, agent & tool catalog
+│   ├── observability/               # Correlator, grouped causal graph builder, seeded lab traces
+│   ├── governance/                  # Risk engine & configuration findings
+│   ├── agents/                      # Drift detection & read-only RemediationAdvisoryAgent
+│   ├── network/                     # Flow Logs / Resolver DNS collector & AI attribution
+│   ├── frameworks/                  # ATT&CK, ATLAS, OWASP registry & L0-L4 coverage
+│   ├── storage/                     # SQLAlchemy models & repository
+│   └── static/                      # Control Room SPA (control_room.css, control_room.js)
+├── lab/                             # Isolated AWS AI Security Lab (ai-sec-lab-*)
+│   ├── lambdas/                     # agent, ops_agent, rag_agent, chatbot, tool_runner, actshield
+│   ├── deploy_workloads.py          # AWS Lambda + API Gateway deployment script
+│   └── scenarios.py                 # 23 SAFE & TAINT OWASP Agentic scenarios
+├── sdk/ai-sec-connector/            # Standalone installable Python SDK & CLI
+└── tests/                           # 90 unit & integration tests
 ```
 
-## Setup
+---
 
-Activate the virtual environment and install dependencies:
+## Quickstart
+
+### 1. Setup Environment
 
 ```powershell
 cd C:\Users\TARUN\ASSIGNMENT_TRUVAN\aws-ai-discovery
@@ -51,95 +79,32 @@ cd C:\Users\TARUN\ASSIGNMENT_TRUVAN\aws-ai-discovery
 pip install -r requirements.txt
 ```
 
-For running unit tests locally:
-
-```powershell
-pip install pytest httpx
-```
-
-## Running Locally
-
-### 1. Run Unit & Integration Tests (No AWS Credentials Required)
+### 2. Run the Complete Test Suite (No AWS Credentials Required)
 
 ```powershell
 .\.venv\Scripts\python.exe -m pytest -v
 ```
 
-Run only the Phase 6 validation suite (synthetic A-G scenarios, 10 agent behaviours, E2E pipeline):
+### 3. Launch the AI Security Control Room Locally
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest -v tests/test_phase6_validation.py
+.\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
 ```
 
-### 2. Run the Discovery & Classification CLIs
+Open **http://127.0.0.1:8000** in your browser:
+- Click **Run AWS Discovery Scan** on **Overview** to inventory your AWS account (`ai-discovery-dev`, `ap-south-1`).
+- Open **Execution Explorer** and click **Load Lab Agents & Chatbot (+4)** to inspect the **Combined Causal Map** and click any Agent or Non-Agent Chatbot node to reveal its causal lines.
+- Click any row, KPI card `i` button, graph node, or edge to inspect full evidence in the right-hand **Contextual Inspector**.
 
-Phase 1 (Discovery):
-```powershell
-.\.venv\Scripts\python.exe -m backend.cli --profile ai-discovery-dev --regions ap-south-1
-```
-
-Phase 2 (AI Workload Classification on latest report):
-```powershell
-.\.venv\Scripts\python.exe -m backend.intelligence.pipeline --report reports/latest_report.json --profile ai-discovery-dev
-```
-
-Scan multiple regions or a subset of services:
+### 4. Deploy Lab Workloads to AWS (`ap-south-1`)
 
 ```powershell
-.\.venv\Scripts\python.exe -m backend.cli --profile ai-discovery-dev --regions ap-south-1 us-east-1 --services lambda bedrock sagemaker ec2 s3
+.\.venv\Scripts\python.exe -m lab.deploy_workloads
 ```
 
-Cross-account scan via STS AssumeRole with ExternalId:
+### 5. Install & Use the Standalone Connector SDK
 
 ```powershell
-.\.venv\Scripts\python.exe -m backend.cli --profile ai-discovery-dev --regions ap-south-1 --role-arn arn:aws:iam::111122223333:role/DiscoveryReadOnly --external-id your-external-id
+pip install -e ./sdk/ai-sec-connector
+ai-sec connect aws --profile ai-discovery-dev --region ap-south-1
 ```
-
-Reports are saved to `reports/discovery_report_<scan_id>.json` and `reports/latest_report.json`.
-
-### 3. Run the FastAPI Server
-
-```powershell
-.\.venv\Scripts\python.exe -m uvicorn backend.main:app --reload --port 8000
-```
-
-Available endpoints:
-- `GET /` (Interactive Observability & Governance Dashboard)
-- `POST /api/v1/platform/run` (Unified Phase 1 -> 2 -> 3 -> DB pipeline)
-- `POST /api/v1/discovery/scan`
-- `GET /api/v1/discovery/resources` (supports `scan_id`, `service`, `region`, `resource_type`, `limit`, `offset`)
-- `GET /api/v1/discovery/summary` (supports optional `scan_id`)
-- `GET /api/v1/discovery/scans/{scan_id}`
-- `POST /api/v1/workloads/analyze`
-- `GET /api/v1/workloads`, `GET /api/v1/workloads/{workload_id}`, `GET /api/v1/workloads/{workload_id}/evidence`
-- `GET /api/v1/agents`, `GET /api/v1/discovery/evidence-summary`
-- `POST /api/v1/governance/evaluate`, `GET /api/v1/governance/findings`, `GET /api/v1/governance/summary`
-- `POST /api/v1/agents/drift/analyze`, `GET /api/v1/agents/remediation`
-
-Example `POST /api/v1/discovery/scan` request body:
-
-```json
-{
-  "regions": ["ap-south-1"],
-  "services": ["lambda", "bedrock", "sagemaker", "ec2", "ecs", "eks", "s3", "cloudwatch", "cloudtrail"],
-  "profile_name": "ai-discovery-dev",
-  "save_report": true
-}
-```
-
-## Required Read-Only IAM Permissions by Module
-
-All discovery modules are strictly read-only. Never grant `s3:GetObject`, `lambda:InvokeFunction`, or write permissions.
-
-| Module | Required IAM Actions |
-| --- | --- |
-| **Session / Identity** | `sts:GetCallerIdentity`, `sts:AssumeRole` (cross-account only) |
-| **Lambda** (`lambda_discovery.py`) | `lambda:ListFunctions`, `lambda:ListTags` |
-| **Bedrock** (`bedrock_discovery.py`) | `bedrock:ListFoundationModels`, `bedrock:ListProvisionedModelThroughputs`, `bedrock:ListInferenceProfiles`, `bedrock:ListAgents` |
-| **SageMaker** (`sagemaker_discovery.py`) | `sagemaker:ListEndpoints`, `sagemaker:ListEndpointConfigs`, `sagemaker:ListModels`, `sagemaker:ListNotebookInstances`, `sagemaker:ListTrainingJobs`, `sagemaker:ListProcessingJobs` |
-| **EC2** (`ec2_discovery.py`) | `ec2:DescribeInstances` |
-| **ECS** (`ecs_discovery.py`) | `ecs:ListClusters`, `ecs:DescribeClusters`, `ecs:ListServices`, `ecs:DescribeServices`, `ecs:ListTaskDefinitions`, `ecs:DescribeTaskDefinition` |
-| **EKS** (`eks_discovery.py`) | `eks:ListClusters`, `eks:DescribeCluster`, `eks:ListNodegroups`, `eks:DescribeNodegroup` |
-| **S3** (`s3_discovery.py`) | `s3:ListAllMyBuckets`, `s3:GetBucketLocation`, `s3:GetBucketEncryption`, `s3:GetBucketTagging` |
-| **CloudWatch Logs** (`cloudwatch_discovery.py`) | `logs:DescribeLogGroups`, `logs:ListTagsForResource` |
-| **CloudTrail** (`cloudtrail_discovery.py`) | `cloudtrail:DescribeTrails`, `cloudtrail:GetTrailStatus`, `cloudtrail:GetEventSelectors`, `cloudtrail:ListTags` |

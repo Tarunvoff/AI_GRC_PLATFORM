@@ -83,6 +83,76 @@ def get_execution(execution_id: str, request: Request) -> CorrelatedExecution:
     return ExecutionCorrelator().correlate(events)[0]
 
 
+@router.get("/executions/combined/graph")
+def get_combined_execution_graph(request: Request) -> dict[str, Any]:
+    """Return a unified causal map: Workload (Agent / Non-Agent) -> Model -> Tool -> Resource -> Outcome."""
+    store = _get_obs_store(request)
+    events = store.list_events()
+    nodes: dict[str, dict[str, Any]] = {}
+    edges: dict[tuple[str, str, str], dict[str, Any]] = {}
+
+    def add_node(nid: str, ntype: str, label: str, **meta: Any) -> str:
+        if nid not in nodes:
+            nodes[nid] = {"node_id": nid, "node_type": ntype, "label": label, "metadata": {"count": 1, **meta}}
+        else:
+            nodes[nid]["metadata"]["count"] = int(nodes[nid]["metadata"].get("count", 0)) + 1
+        return nid
+
+    def add_edge(src: str, dst: str, rel: str, source: str, ev_id: str, ts: str, decision: str | None = None) -> None:
+        key = (src, dst, rel)
+        if key not in edges:
+            edges[key] = {
+                "source_id": src,
+                "target_id": dst,
+                "relation": rel,
+                "source": source,
+                "evidence_ids": [ev_id],
+                "timestamp": ts,
+                "policy_decision": decision,
+            }
+        elif ev_id not in edges[key]["evidence_ids"]:
+            edges[key]["evidence_ids"].append(ev_id)
+
+    for ev in events:
+        wl_name = ev.agent_id or ev.workload_id or "unknown_workload"
+        is_non_agent = "chatbot" in wl_name.lower() or "non_agent" in str(ev.action or "").lower()
+        wl_node = add_node(
+            f"workload:{wl_name}",
+            "Agent",
+            wl_name,
+            workload_kind="Non-Agent Chatbot" if is_non_agent else "AI Agent",
+        )
+        anchor = wl_node
+        if ev.model_id:
+            m_node = add_node(f"model:{ev.model_id}", "Model", ev.model_id, provider=ev.model_provider)
+            add_edge(anchor, m_node, "invoked_model", ev.source, ev.event_id, ev.timestamp)
+            anchor = m_node
+        if ev.tool_name and ev.tool_name != "unspecified_tool":
+            t_node = add_node(f"tool:{ev.tool_name}", "Tool", ev.tool_name, policy_decision=ev.policy_decision)
+            add_edge(anchor, t_node, ev.event_type.value, ev.source, ev.event_id, ev.timestamp, ev.policy_decision)
+            anchor = t_node
+        if ev.target_resource:
+            r_node = add_node(f"resource:{ev.target_resource}", "Resource", ev.target_resource)
+            add_edge(anchor, r_node, "targeted_resource", ev.source, ev.event_id, ev.timestamp, ev.policy_decision)
+            anchor = r_node
+        if ev.outcome and ev.outcome not in ("unknown", "started"):
+            o_node = add_node(
+                f"outcome:{ev.outcome}:{ev.policy_decision or ''}",
+                "Outcome",
+                ev.outcome,
+                policy_decision=ev.policy_decision,
+            )
+            add_edge(anchor, o_node, "resulted_in", ev.source, ev.event_id, ev.timestamp, ev.policy_decision)
+
+    return {
+        "execution_id": "combined",
+        "trace_id": "all-workloads",
+        "nodes": list(nodes.values()),
+        "edges": list(edges.values()),
+        "missing_telemetry": [],
+    }
+
+
 @router.get("/executions/{execution_id}/graph", response_model=ExecutionGraph)
 def get_execution_graph(execution_id: str, request: Request) -> ExecutionGraph:
     """Return the directed causal graph for a single execution."""
