@@ -226,3 +226,19 @@ class NetworkCorrelationRecord(Base):
     eni_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     destination: Mapped[str | None] = mapped_column(String(256), nullable=True)
     confidence: Mapped[float] = mapped_column(Float)
+
+
+class IngestionCheckpointRecord(Base):
+    """Persistent CloudWatch ingestion checkpoint keyed by account/region/group/source."""
+
+    __tablename__ = "ingestion_checkpoints"
+
+    checkpoint_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    account_id: Mapped[str] = mapped_column(String(32), index=True)
+    region: Mapped[str] = mapped_column(String(64), index=True)
+    log_group_name: Mapped[str] = mapped_column(String(256), index=True)
+    source_type: Mapped[str] = mapped_column(String(64), index=True)
+    last_event_timestamp_ms: Mapped[int] = mapped_column(Integer)
+    next_token: Mapped[str | None] = mapped_column(Text, nullable=True)
+    events_processed: Mapped[int] = mapped_column(Integer, default=0)
+    updated_at: Mapped[str] = mapped_column(String(64))

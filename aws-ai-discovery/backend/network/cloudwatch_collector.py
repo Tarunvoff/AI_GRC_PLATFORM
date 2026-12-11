@@ -4,24 +4,83 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from backend.discovery.aws_session import AWSSessionManager
 from backend.discovery.exceptions import classify_botocore_error
 from backend.discovery.logging_config import get_logger
+from backend.discovery.normalizer import utc_now_iso
 from backend.discovery.pagination import call_with_retry
 from backend.network.schemas import NetworkAsset, NetworkObservation
 from backend.network.telemetry_ingestor import NetworkTelemetryIngestor
+
+if TYPE_CHECKING:
+    from backend.storage.repository import DiscoveryRepository
 
 logger = get_logger(__name__)
 
 
 class CloudWatchNetworkCollector:
-    """Reads real VPC Flow Logs and Route 53 Resolver Query Logs with checkpoints."""
+    """Reads real VPC Flow Logs and Route 53 Resolver Query Logs with persistent checkpoints."""
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        repository: DiscoveryRepository | None = None,
+        *,
+        account_id: str = "default",
+    ) -> None:
         self.ingestor = NetworkTelemetryIngestor()
-        self._checkpoints_ms: dict[str, int] = {}
+        self.repository = repository
+        self.account_id = account_id
+        self._checkpoints_ms: dict[tuple[str, str, str, str], int] = {}
+
+    def _get_start_ms(
+        self,
+        *,
+        account_id: str,
+        region: str,
+        log_group_name: str,
+        source_type: str,
+        default_start_ms: int,
+    ) -> int:
+        key = (account_id, region, log_group_name, source_type)
+        if key in self._checkpoints_ms:
+            return self._checkpoints_ms[key]
+        if self.repository is not None:
+            rec = self.repository.get_checkpoint(
+                account_id=account_id,
+                region=region,
+                log_group_name=log_group_name,
+                source_type=source_type,
+            )
+            if rec is not None:
+                self._checkpoints_ms[key] = rec.last_event_timestamp_ms
+                return rec.last_event_timestamp_ms
+        return default_start_ms
+
+    def _persist_and_advance_checkpoint(
+        self,
+        *,
+        account_id: str,
+        region: str,
+        log_group_name: str,
+        source_type: str,
+        observations: list[NetworkObservation],
+        next_start_ms: int,
+    ) -> None:
+        key = (account_id, region, log_group_name, source_type)
+        if self.repository is not None:
+            self.repository.save_observations_and_checkpoint(
+                account_id=account_id,
+                region=region,
+                log_group_name=log_group_name,
+                source_type=source_type,
+                observations=observations,
+                last_event_timestamp_ms=next_start_ms,
+                next_token=None,
+                updated_at=utc_now_iso(),
+            )
+        self._checkpoints_ms[key] = next_start_ms
 
     def collect(
         self,
@@ -29,12 +88,20 @@ class CloudWatchNetworkCollector:
         *,
         regions: list[str],
         assets: list[NetworkAsset] | None = None,
+        account_id: str | None = None,
         lookback_minutes: int = 15,
         max_events_per_group: int = 200,
     ) -> tuple[list[NetworkObservation], list[str]]:
         """Collect bounded, deduplicated real network observations from CloudWatch Logs."""
         if session_manager is None:
             return [], []
+
+        acct = account_id or self.account_id
+        if acct == "default":
+            try:
+                acct = session_manager.get_account_id()
+            except Exception:
+                acct = "default"
 
         observations: list[NetworkObservation] = []
         errors: list[str] = []
@@ -59,11 +126,18 @@ class CloudWatchNetworkCollector:
             flow_groups, flow_err = self._discover_flow_log_groups(session_manager, region)
             errors.extend(flow_err)
             for lg_name in flow_groups:
-                raw_events, err = self._fetch_log_events(
+                start_ms = self._get_start_ms(
+                    account_id=acct,
+                    region=region,
+                    log_group_name=lg_name,
+                    source_type="vpc_flow_logs",
+                    default_start_ms=default_start_ms,
+                )
+                raw_events, next_ms, err = self._fetch_log_events(
                     session_manager,
                     region,
                     lg_name,
-                    default_start_ms=default_start_ms,
+                    start_ms=start_ms,
                     max_events=max_events_per_group,
                 )
                 if err:
@@ -77,16 +151,36 @@ class CloudWatchNetworkCollector:
                         or ip_to_wl.get(obs.src_ip or "")
                         or ip_to_wl.get(obs.dst_ip or "")
                     )
+                if raw_events:
+                    try:
+                        self._persist_and_advance_checkpoint(
+                            account_id=acct,
+                            region=region,
+                            log_group_name=lg_name,
+                            source_type="vpc_flow_logs",
+                            observations=parsed,
+                            next_start_ms=next_ms,
+                        )
+                    except Exception as exc:
+                        errors.append(f"checkpoint_persist({lg_name}): {exc}")
+                        continue
                 observations.extend(parsed)
 
             dns_groups, dns_err = self._discover_resolver_log_groups(session_manager, region)
             errors.extend(dns_err)
             for lg_name in dns_groups:
-                raw_events, err = self._fetch_log_events(
+                start_ms = self._get_start_ms(
+                    account_id=acct,
+                    region=region,
+                    log_group_name=lg_name,
+                    source_type="route53_resolver",
+                    default_start_ms=default_start_ms,
+                )
+                raw_events, next_ms, err = self._fetch_log_events(
                     session_manager,
                     region,
                     lg_name,
-                    default_start_ms=default_start_ms,
+                    start_ms=start_ms,
                     max_events=max_events_per_group,
                 )
                 if err:
@@ -106,11 +200,24 @@ class CloudWatchNetworkCollector:
                     src_ip = rec.get("srcaddr")
                     rec["workload_id"] = inst_to_wl.get(inst_id or "") or ip_to_wl.get(src_ip or "")
                     json_records.append(rec)
-                observations.extend(
-                    self.ingestor.parse_route53_query_logs(json_records, is_synthetic=False)
+                parsed_dns = self.ingestor.parse_route53_query_logs(
+                    json_records, is_synthetic=False
                 )
+                if raw_events:
+                    try:
+                        self._persist_and_advance_checkpoint(
+                            account_id=acct,
+                            region=region,
+                            log_group_name=lg_name,
+                            source_type="route53_resolver",
+                            observations=parsed_dns,
+                            next_start_ms=next_ms,
+                        )
+                    except Exception as exc:
+                        errors.append(f"checkpoint_persist({lg_name}): {exc}")
+                        continue
+                observations.extend(parsed_dns)
 
-        # Deduplicate by deterministic observation_id
         deduped = {o.observation_id: o for o in observations}
         return list(deduped.values()), errors
 
@@ -162,13 +269,10 @@ class CloudWatchNetworkCollector:
         region: str,
         log_group_name: str,
         *,
-        default_start_ms: int,
+        start_ms: int,
         max_events: int,
-    ) -> tuple[list[dict[str, Any]], str | None]:
+    ) -> tuple[list[dict[str, Any]], int, str | None]:
         logs = sm.get_client("logs", region)
-        cp_key = f"{region}:{log_group_name}"
-        start_ms = self._checkpoints_ms.get(cp_key, default_start_ms)
-
         collected: list[dict[str, Any]] = []
         next_token: str | None = None
         max_ts = start_ms
@@ -199,9 +303,7 @@ class CloudWatchNetworkCollector:
                 if not next_token or not batch:
                     break
 
-            if collected:
-                self._checkpoints_ms[cp_key] = max_ts
-            return collected, None
+            return collected, max_ts, None
         except Exception as exc:
             classified = classify_botocore_error(exc, service="cloudwatch", region=region)
-            return [], f"logs:FilterLogEvents({log_group_name}): {classified.message}"
+            return [], start_ms, f"logs:FilterLogEvents({log_group_name}): {classified.message}"

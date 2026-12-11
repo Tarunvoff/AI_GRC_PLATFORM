@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import math
 import statistics
 from collections import Counter, defaultdict
@@ -29,6 +30,93 @@ def _shannon_entropy(text: str) -> float:
     counts = Counter(text)
     length = len(text)
     return -sum((c / length) * math.log2(c / length) for c in counts.values())
+
+
+def _parse_networks(vpc_cidrs: list[str] | None) -> list[ipaddress.IPv4Network]:
+    nets: list[ipaddress.IPv4Network] = []
+    for cidr in vpc_cidrs or []:
+        try:
+            nets.append(ipaddress.ip_network(cidr, strict=False))  # type: ignore[arg-type]
+        except ValueError:
+            continue
+    return nets
+
+
+def _ip_in_networks(ip_str: str | None, nets: list[ipaddress.IPv4Network]) -> bool | None:
+    if not ip_str or not nets:
+        return None
+    try:
+        addr = ipaddress.ip_address(ip_str)
+    except ValueError:
+        return None
+    return any(addr in net for net in nets)
+
+
+def classify_flow_direction(
+    obs: NetworkObservation,
+    vpc_networks: list[ipaddress.IPv4Network],
+) -> tuple[str, bool | None, bool | None, int | None, str]:
+    """Classify flow direction against known VPC CIDRs and determine evaluated port."""
+    src_internal = _ip_in_networks(obs.src_ip, vpc_networks)
+    dst_internal = _ip_in_networks(obs.dst_ip, vpc_networks)
+
+    if src_internal is None or dst_internal is None:
+        return (
+            "unknown",
+            src_internal,
+            dst_internal,
+            None,
+            "Direction unknown: missing IP address or no known VPC CIDR ranges.",
+        )
+
+    if src_internal and not dst_internal:
+        return (
+            "outbound",
+            True,
+            False,
+            obs.dst_port,
+            f"Outbound flow from VPC IP {obs.src_ip} to external {obs.dst_ip}; evaluating remote dst_port={obs.dst_port}.",
+        )
+
+    if not src_internal and dst_internal:
+        # Check for reverse-direction return traffic (remote well-known service port -> local ephemeral port)
+        if (
+            obs.src_port is not None
+            and obs.src_port in _STANDARD_PORTS
+            and obs.dst_port is not None
+            and obs.dst_port >= 1024
+        ):
+            return (
+                "inbound",
+                False,
+                True,
+                obs.src_port,
+                f"Inbound return traffic from remote service port {obs.src_port} to local ephemeral port {obs.dst_port}; not an unusual outbound port.",
+            )
+        return (
+            "inbound",
+            False,
+            True,
+            obs.dst_port,
+            f"Inbound flow to local VPC IP {obs.dst_ip} on local service dst_port={obs.dst_port}; not evaluated as outbound egress.",
+        )
+
+    if src_internal and dst_internal:
+        return (
+            "internal",
+            True,
+            True,
+            obs.dst_port,
+            f"Internal VPC-to-VPC flow between {obs.src_ip} and {obs.dst_ip} on dst_port={obs.dst_port}.",
+        )
+
+    return (
+        "unknown",
+        False,
+        False,
+        None,
+        "Neither source nor destination IP belongs to a known VPC CIDR.",
+    )
 
 
 class NetworkBehaviourAnalyzer:
@@ -79,11 +167,24 @@ class NetworkBehaviourAnalyzer:
         destinations_by_name: dict[str, NetworkDestination],
         baselines: dict[str, NetworkBaseline] | None = None,
         *,
+        vpc_cidrs: list[str] | None = None,
         high_volume_threshold_bytes: int = 50_000_000,
     ) -> list[NetworkAnomaly]:
         """Detect behavioural anomalies and possible exfiltration indicators."""
         baselines = baselines or {}
+        vpc_networks = _parse_networks(vpc_cidrs)
         anomalies: list[NetworkAnomaly] = []
+
+        for obs in observations:
+            if obs.source_type in {"vpc_flow_logs", "network_firewall"}:
+                direction, src_int, dst_int, eval_port, reason = classify_flow_direction(
+                    obs, vpc_networks
+                )
+                obs.traffic_direction = direction
+                obs.source_is_internal = src_int
+                obs.destination_is_internal = dst_int
+                obs.evaluated_port = eval_port
+                obs.port_evaluation_reason = reason
 
         # 1. Repeated rejected connections
         rejected_by_src: dict[str, list[NetworkObservation]] = defaultdict(list)
@@ -111,13 +212,14 @@ class NetworkBehaviourAnalyzer:
                     )
                 )
 
-        # 2. Unusual ports
+        # 2. Direction-aware unusual outbound port detection
         for obs in observations:
             if (
                 obs.source_type in {"vpc_flow_logs", "network_firewall"}
-                and obs.dst_port is not None
-                and obs.dst_port not in _STANDARD_PORTS
-                and obs.dst_port < 49152
+                and obs.traffic_direction == "outbound"
+                and obs.evaluated_port is not None
+                and obs.evaluated_port not in _STANDARD_PORTS
+                and obs.evaluated_port < 49152
             ):
                 anomalies.append(
                     NetworkAnomaly(
@@ -125,13 +227,17 @@ class NetworkBehaviourAnalyzer:
                         anomaly_type="unusual_outbound_port",
                         workload_id=obs.workload_id,
                         destination=obs.dst_ip or obs.query_name,
-                        observed_behaviour=f"Outbound traffic to non-standard port {obs.dst_port}.",
+                        observed_behaviour=f"Outbound traffic to non-standard remote port {obs.evaluated_port}.",
                         baseline=f"Expected standard egress ports {sorted(_STANDARD_PORTS)}.",
-                        deviation=f"Port {obs.dst_port} outside standard web/DNS ports.",
+                        deviation=f"Outbound dst_port {obs.evaluated_port} outside standard web/DNS/NTP ports.",
                         evidence_source=obs.source_type,
                         time_window=f"{obs.start_time or 'unknown'} -> {obs.end_time or 'unknown'}",
-                        confidence=0.65,
-                        explanation="Non-standard outbound port observed; verify whether legitimate service traffic.",
+                        confidence=0.70,
+                        explanation=obs.port_evaluation_reason
+                        or "Non-standard outbound destination port observed.",
+                        traffic_direction=obs.traffic_direction,
+                        evaluated_port=obs.evaluated_port,
+                        port_evaluation_reason=obs.port_evaluation_reason,
                         evidence_ids=[obs.observation_id],
                     )
                 )

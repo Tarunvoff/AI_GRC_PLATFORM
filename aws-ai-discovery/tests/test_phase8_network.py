@@ -138,16 +138,16 @@ def test_behaviour_baselines_anomalies_and_possible_exfiltration() -> None:
 
     current = ingestor.parse_vpc_flow_logs(
         [
-            {"workload_id": "wl-1", "dst_ip": "198.51.100.99", "dst_port": 8443, "bytes": 80_000_000, "action": "ACCEPT", "start": "2026-12-11T01:00:00Z"},
-            {"workload_id": "wl-1", "dst_ip": "198.51.100.99", "dst_port": 443, "bytes": 0, "action": "REJECT", "start": "2026-12-11T01:01:00Z"},
-            {"workload_id": "wl-1", "dst_ip": "198.51.100.99", "dst_port": 443, "bytes": 0, "action": "REJECT", "start": "2026-12-11T01:02:00Z"},
-            {"workload_id": "wl-1", "dst_ip": "198.51.100.99", "dst_port": 443, "bytes": 0, "action": "REJECT", "start": "2026-12-11T01:03:00Z"},
+            {"workload_id": "wl-1", "src_ip": "10.0.1.5", "dst_ip": "198.51.100.99", "dst_port": 8443, "bytes": 80_000_000, "action": "ACCEPT", "start": "2026-12-11T01:00:00Z"},
+            {"workload_id": "wl-1", "src_ip": "10.0.1.5", "dst_ip": "198.51.100.99", "dst_port": 443, "bytes": 0, "action": "REJECT", "start": "2026-12-11T01:01:00Z"},
+            {"workload_id": "wl-1", "src_ip": "10.0.1.5", "dst_ip": "198.51.100.99", "dst_port": 443, "bytes": 0, "action": "REJECT", "start": "2026-12-11T01:02:00Z"},
+            {"workload_id": "wl-1", "src_ip": "10.0.1.5", "dst_ip": "198.51.100.99", "dst_port": 443, "bytes": 0, "action": "REJECT", "start": "2026-12-11T01:03:00Z"},
         ],
         is_synthetic=True,
     )
     reg = AIProviderRegistry()
     dest_map = {"198.51.100.99": reg.classify_destination("198.51.100.99", current)}
-    anomalies = analyzer.analyze(current, dest_map, baselines)
+    anomalies = analyzer.analyze(current, dest_map, baselines, vpc_cidrs=["10.0.0.0/16"])
     types = {a.anomaly_type for a in anomalies}
     assert "possible_data_exfiltration" in types
     assert "unexpected_external_destination" in types

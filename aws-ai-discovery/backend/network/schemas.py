@@ -82,6 +82,12 @@ class NetworkObservation(BaseModel):
     resolver_endpoint: str | None = None
     rule_info: str | None = None
     app_protocol: str | None = None
+    traffic_direction: str = "unknown"  # outbound | inbound | internal | unknown
+    source_is_internal: bool | None = None
+    destination_is_internal: bool | None = None
+    evaluated_port: int | None = None
+    port_evaluation_reason: str | None = None
+    resolved_ips: list[str] = Field(default_factory=list)
     is_synthetic: bool = False
 
 
@@ -131,6 +137,9 @@ class NetworkAnomaly(BaseModel):
     time_window: str
     confidence: float = Field(..., ge=0.0, le=1.0)
     explanation: str
+    traffic_direction: str | None = None
+    evaluated_port: int | None = None
+    port_evaluation_reason: str | None = None
     evidence_ids: list[str] = Field(default_factory=list)
 
 

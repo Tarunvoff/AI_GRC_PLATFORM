@@ -109,6 +109,11 @@ class NetworkTelemetryIngestor:
             qname = str(rec.get("query_name") or "").rstrip(".")
             ts = str(rec.get("query_timestamp") or rec.get("timestamp") or "")
             src = rec.get("srcaddr") or rec.get("src_ip")
+            answers = [
+                str(ans.get("Rdata"))
+                for ans in (rec.get("answers") or [])
+                if isinstance(ans, dict) and ans.get("Rdata")
+            ]
             seed = f"{qname}|{src}|{ts}|{idx}"
             observations.append(
                 NetworkObservation(
@@ -127,6 +132,7 @@ class NetworkTelemetryIngestor:
                     response_code=rec.get("rcode") or rec.get("response_code"),
                     resolver_endpoint=(rec.get("srcids") or {}).get("resolver_endpoint")
                     or rec.get("resolver_endpoint"),
+                    resolved_ips=answers,
                     is_synthetic=is_synthetic,
                 )
             )

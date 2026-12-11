@@ -7,6 +7,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Query, Request
 
 from backend.discovery.aws_session import AWSSessionManager
+from backend.network.cloudwatch_collector import CloudWatchNetworkCollector
 from backend.network.pipeline import NetworkIntelligencePipeline
 from backend.network.schemas import AIProviderEntry, NetworkCoverageReport
 from backend.network.store import NetworkIntelligenceStore
@@ -178,15 +179,18 @@ def analyze_network(
     )
     workloads = request.app.state.evidence_registry.list_workloads()
     exec_events = request.app.state.observability_store.list_events()
+    repo = getattr(request.app.state, "repository", None)
 
-    summary = NetworkIntelligencePipeline(store=net_store).run(
+    summary = NetworkIntelligencePipeline(
+        store=net_store,
+        cw_collector=CloudWatchNetworkCollector(repository=repo, account_id=report.account_id),
+    ).run(
         session_manager=sm,
         report=report,
         workloads=workloads,
         execution_events=exec_events,
     )
 
-    repo = getattr(request.app.state, "repository", None)
     if repo is not None:
         repo.save_network_snapshot(
             assets=list(net_store.assets.values()),

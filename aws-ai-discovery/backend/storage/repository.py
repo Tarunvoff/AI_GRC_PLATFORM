@@ -23,6 +23,7 @@ from backend.storage.models import (
     AIProviderIntelRecord,
     ExecutionEventRecord,
     GovernanceFindingRecord,
+    IngestionCheckpointRecord,
     NetworkAnomalyRecord,
     NetworkAssetRecord,
     NetworkBaselineRecord,
@@ -307,3 +308,79 @@ class DiscoveryRepository:
     def list_network_findings(self) -> list[NetworkFindingRecord]:
         with self.session_factory() as session:
             return list(session.scalars(select(NetworkFindingRecord)).all())
+
+    def list_network_observations(self) -> list[NetworkObservationRecord]:
+        with self.session_factory() as session:
+            return list(session.scalars(select(NetworkObservationRecord)).all())
+
+    @staticmethod
+    def checkpoint_key(
+        account_id: str, region: str, log_group_name: str, source_type: str
+    ) -> str:
+        import hashlib
+
+        raw = f"{account_id}|{region}|{log_group_name}|{source_type}"
+        return f"cp-{hashlib.sha256(raw.encode('utf-8')).hexdigest()[:16]}"
+
+    def get_checkpoint(
+        self,
+        *,
+        account_id: str,
+        region: str,
+        log_group_name: str,
+        source_type: str,
+    ) -> IngestionCheckpointRecord | None:
+        cp_id = self.checkpoint_key(account_id, region, log_group_name, source_type)
+        with self.session_factory() as session:
+            return session.get(IngestionCheckpointRecord, cp_id)
+
+    def save_observations_and_checkpoint(
+        self,
+        *,
+        account_id: str,
+        region: str,
+        log_group_name: str,
+        source_type: str,
+        observations: list[NetworkObservation],
+        last_event_timestamp_ms: int,
+        next_token: str | None,
+        updated_at: str,
+    ) -> None:
+        """Atomically persist non-synthetic observations and advance checkpoint."""
+        cp_id = self.checkpoint_key(account_id, region, log_group_name, source_type)
+        with self.session_factory() as session:
+            for o in observations:
+                if o.is_synthetic:
+                    continue
+                session.merge(
+                    NetworkObservationRecord(
+                        observation_id=o.observation_id,
+                        source_type=o.source_type,
+                        workload_id=o.workload_id,
+                        interface_id=o.interface_id,
+                        src_ip=o.src_ip,
+                        dst_ip=o.dst_ip,
+                        dst_port=o.dst_port,
+                        bytes_transferred=o.bytes_transferred,
+                        query_name=o.query_name,
+                        action=o.action,
+                        start_time=o.start_time,
+                        is_synthetic=0,
+                    )
+                )
+            existing = session.get(IngestionCheckpointRecord, cp_id)
+            prev_count = existing.events_processed if existing else 0
+            session.merge(
+                IngestionCheckpointRecord(
+                    checkpoint_id=cp_id,
+                    account_id=account_id,
+                    region=region,
+                    log_group_name=log_group_name,
+                    source_type=source_type,
+                    last_event_timestamp_ms=last_event_timestamp_ms,
+                    next_token=next_token,
+                    events_processed=prev_count + len(observations),
+                    updated_at=updated_at,
+                )
+            )
+            session.commit()

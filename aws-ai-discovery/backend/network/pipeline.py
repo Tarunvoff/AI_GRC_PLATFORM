@@ -56,6 +56,9 @@ class NetworkIntelligencePipeline:
         assets, perm_errors = self.asset_correlator.discover_and_correlate(
             session_manager, candidates, regions=report.regions
         )
+        vpc_cidrs = self.asset_correlator.discover_vpc_cidrs(
+            session_manager, regions=report.regions
+        )
 
         if observations is None and session_manager is not None:
             collected_obs, cw_errors = self.cw_collector.collect(
@@ -65,8 +68,17 @@ class NetworkIntelligencePipeline:
             obs_list = collected_obs
         else:
             obs_list = list(observations or [])
+        # Correlate DNS answers (resolved IP -> domain) from Route 53 Resolver observations
+        ip_to_domain: dict[str, str] = {}
+        for obs in obs_list:
+            if obs.source_type == "route53_resolver" and obs.query_name:
+                for rip in obs.resolved_ips:
+                    ip_to_domain[rip] = obs.query_name
+
         by_dest: dict[str, list[NetworkObservation]] = defaultdict(list)
         for obs in obs_list:
+            if not obs.query_name and obs.dst_ip and obs.dst_ip in ip_to_domain:
+                obs.query_name = ip_to_domain[obs.dst_ip]
             dest = (obs.query_name or obs.dst_ip or "").strip().lower()
             if dest:
                 by_dest[dest].append(obs)
@@ -100,7 +112,9 @@ class NetworkIntelligencePipeline:
             dest_by_name[dest_name] = classified_dest
 
         baselines = self.behaviour_analyzer.build_baselines(historical_observations or [])
-        anomalies = self.behaviour_analyzer.analyze(obs_list, dest_by_name, baselines)
+        anomalies = self.behaviour_analyzer.analyze(
+            obs_list, dest_by_name, baselines, vpc_cidrs=vpc_cidrs
+        )
         findings = self.risk_engine.evaluate(anomalies, destinations)
         correlations = self.correlator.correlate(assets, obs_list, execution_events)
 

@@ -19,7 +19,35 @@ def _asset_id(region: str, eni_id: str) -> str:
 
 
 class NetworkAssetCorrelator:
-    """Discovers ENIs, route tables, NACLs and correlates them to workloads."""
+    """Discovers ENIs, VPC CIDRs, route tables, NACLs and correlates them to workloads."""
+
+    def discover_vpc_cidrs(
+        self,
+        session_manager: AWSSessionManager | None,
+        *,
+        regions: list[str],
+    ) -> list[str]:
+        """Discover all IPv4 CIDR blocks across VPCs in the target regions."""
+        if session_manager is None:
+            return []
+        cidrs: list[str] = []
+        for region in regions:
+            ec2 = session_manager.get_client("ec2", region)
+            try:
+                vpcs = paginate_boto3(
+                    ec2, "describe_vpcs", "Vpcs", service="ec2", region=region
+                )
+                for vpc in vpcs:
+                    for assoc in vpc.get("CidrBlockAssociationSet") or []:
+                        cidr = assoc.get("CidrBlock")
+                        if cidr and cidr not in cidrs:
+                            cidrs.append(str(cidr))
+                    primary = vpc.get("CidrBlock")
+                    if primary and primary not in cidrs:
+                        cidrs.append(str(primary))
+            except Exception:
+                continue
+        return cidrs
 
     def discover_and_correlate(
         self,

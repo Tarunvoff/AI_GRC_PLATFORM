@@ -16,6 +16,7 @@ from backend.discovery.scanner import DiscoveryScanner
 from backend.discovery.schemas.resource import ScanRequest
 from backend.governance.risk_engine import GovernanceRiskEngine
 from backend.intelligence.pipeline import IntelligencePipeline
+from backend.network.cloudwatch_collector import CloudWatchNetworkCollector
 from backend.network.pipeline import NetworkIntelligencePipeline
 from backend.observability.ingestor import ExecutionIngestor
 
@@ -86,17 +87,20 @@ def run_full_platform_pipeline(
     if obs_store is not None and obs_events:
         obs_store.add_events(obs_events)
 
+    repo = getattr(request.app.state, "repository", None)
     net_store = getattr(request.app.state, "network_store", None)
     net_summary = None
     if net_store is not None:
-        net_summary = NetworkIntelligencePipeline(store=net_store).run(
+        net_summary = NetworkIntelligencePipeline(
+            store=net_store,
+            cw_collector=CloudWatchNetworkCollector(repository=repo, account_id=report.account_id),
+        ).run(
             session_manager=intel_sm,
             report=report,
             workloads=workloads,
             execution_events=obs_events,
         )
 
-    repo = getattr(request.app.state, "repository", None)
     if repo is not None:
         repo.save_scan_report(report)
         repo.save_workloads(workloads)
