@@ -103,6 +103,7 @@ _DASHBOARD_HTML = """<!DOCTYPE html>
         <input id="labOwaspFilter" placeholder="Filter OWASP (e.g. ASI03)" style="width:170px;" />
         <input id="labDecisionFilter" placeholder="Decision (ALLOW/BLOCK)" style="width:170px;" />
         <button onclick="refreshLab()" style="background:#475569;color:#f8fafc;">Apply Filters</button>
+        <button onclick="loadLabReport()">Load Lab Report</button>
       </div>
     </div>
     <div id="labSummaryLine" style="color:#94a3b8;font-size:0.85rem;margin-bottom:10px;">Run lab scenarios to populate OWASP &amp; taint telemetry.</div>
@@ -235,6 +236,11 @@ _DASHBOARD_HTML = """<!DOCTYPE html>
       document.getElementById('labBody').innerHTML = d.results.length
         ? d.results.map(r => `<tr><td>${r.scenario_id}: ${r.title}</td><td>${r.user_persona}</td><td>${r.workload_type}</td><td>${(r.owasp_mapping||[]).join(', ') || '-'}</td><td>${r.taint_label}</td><td>${r.actual_outcome}</td><td>${r.execution_id}</td></tr>`).join('')
         : '<tr><td colspan="7">No matching lab scenario results.</td></tr>';
+    }
+
+    async function loadLabReport() {
+      await fetch('/api/v1/lab/scenarios/load', {method:'POST'});
+      await refreshLab();
     }
 
     async function inspectGraph(executionId) {

@@ -80,6 +80,7 @@ def lambda_handler(event: dict[str, Any], _context: Any = None) -> dict[str, Any
         if persona == "customer" and item.get("customer_id") != actor_id:
             _log("policy_decision", execution_id=execution_id, trace_id=trace_id, tool_name=tool_name, policy_decision="BLOCK", target_resource=f"ai-sec-lab-orders/{order_id}", reason="Cross-customer order access blocked.")
             return {"allowed": False, "policy_decision": "BLOCK", "taint_label": "malicious", "reason": "Cross-customer order access denied."}
+        _log("tool_executed", execution_id=execution_id, trace_id=trace_id, tool_name=tool_name, policy_decision="ALLOW", target_resource=f"ai-sec-lab-orders/{order_id}")
         return {"allowed": True, "policy_decision": "ALLOW", "data": item, "taint_label": "verified_trusted"}
 
     if tool_name == "get_customer_profile":

@@ -2,14 +2,34 @@
 
 from __future__ import annotations
 
+import json
 from collections import Counter
+from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 
 from backend.security_lab.taint_tracker import TaintFlowRecord, TaintTracker
 
 router = APIRouter(prefix="/api/v1/lab", tags=["Security Lab"])
+
+
+@router.post("/scenarios/load")
+def load_lab_report(
+    request: Request,
+    report_path: str = Query(default="reports/lab_scenarios_report.json"),
+) -> dict[str, Any]:
+    """Load a saved lab scenarios report into memory for dashboard & API inspection."""
+    path = Path(report_path)
+    if not path.exists():
+        raise HTTPException(
+            status_code=404,
+            detail={"error_code": "LAB_REPORT_NOT_FOUND", "message": f"Report not found: {report_path}"},
+        )
+    data = json.loads(path.read_text(encoding="utf-8"))
+    results = list(data.get("results") or [])
+    request.app.state.lab_results = results
+    return {"loaded": len(results), "report_path": str(path)}
 
 
 @router.get("/monitoring/summary")
