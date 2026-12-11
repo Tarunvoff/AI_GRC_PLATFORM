@@ -40,7 +40,13 @@ def run_scenarios(
             if sc.workload_type == "non_agent_llm_application"
             else "ai-sec-lab-agent"
         )
-        payload = {**sc.payload, "execution_id": exec_id, "request_id": exec_id, "trace_id": trace_id}
+        payload = {
+            **sc.payload,
+            "scenario_id": sc.scenario_id,
+            "execution_id": exec_id,
+            "request_id": exec_id,
+            "trace_id": trace_id,
+        }
         now = datetime.now(timezone.utc).isoformat()
 
         resp = lam.invoke(
@@ -73,6 +79,9 @@ def run_scenarios(
                 "taint_label": taint_label,
                 "model_provider": body.get("model_provider"),
                 "model_id": body.get("model_id"),
+                "model_execution_type": "real"
+                if body.get("model_provider") == "bedrock"
+                else "simulated",
             }
         )
 

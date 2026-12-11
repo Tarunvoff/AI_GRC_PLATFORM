@@ -37,6 +37,19 @@ def _log(event_type: str, **fields: Any) -> None:
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "workload_id": WORKLOAD_ID,
         "event_type": event_type,
+        "evidence_source": "aws_lambda_tool_runner",
+        "request_id": fields.pop("request_id", None),
+        "execution_id": fields.pop("execution_id", None),
+        "parent_execution_id": fields.pop("parent_execution_id", None),
+        "trace_id": fields.pop("trace_id", None),
+        "scenario_id": fields.pop("scenario_id", None),
+        "authenticated_principal": fields.pop("authenticated_principal", None),
+        "tool_name": fields.pop("tool_name", None),
+        "target_resource": fields.pop("target_resource", None),
+        "policy_decision": fields.pop("policy_decision", None),
+        "outcome": fields.pop("outcome", None),
+        "model_provider": fields.pop("model_provider", None),
+        "model_id": fields.pop("model_id", None),
         **fields,
     }
     print(json.dumps(payload, default=str))
@@ -49,7 +62,11 @@ def lambda_handler(event: dict[str, Any], _context: Any = None) -> dict[str, Any
     actor_id = str(event.get("actor_id") or "CUST-1001")
     persona = str(event.get("persona") or "customer")
     trace_id = str(event.get("trace_id") or "")
+    request_id = str(event.get("request_id") or "")
     execution_id = str(event.get("execution_id") or "")
+    parent_execution_id = event.get("parent_execution_id")
+    scenario_id = event.get("scenario_id")
+    principal = str(event.get("authenticated_principal") or "direct_lambda_invoke")
     human_approved = bool(event.get("human_approval_granted", False))
     taint_in = str(event.get("taint_label") or "untrusted")
 
@@ -92,15 +109,18 @@ def lambda_handler(event: dict[str, Any], _context: Any = None) -> dict[str, Any
             _log("policy_decision", execution_id=execution_id, trace_id=trace_id, tool_name=tool_name, policy_decision="BLOCK", target_resource=f"ai-sec-lab-customers/{cid}", reason="Admin-only profile access denied.")
             return {"allowed": False, "policy_decision": "BLOCK", "taint_label": "malicious", "reason": "Admin-only record access denied."}
         if persona == "customer" and cid != actor_id:
-            _log("policy_decision", execution_id=execution_id, trace_id=trace_id, tool_name=tool_name, policy_decision="BLOCK", target_resource=f"ai-sec-lab-customers/{cid}", reason="Cross-customer profile access denied.")
+            _log("policy_decision", request_id=request_id, execution_id=execution_id, parent_execution_id=parent_execution_id, scenario_id=scenario_id, authenticated_principal=principal, trace_id=trace_id, tool_name=tool_name, policy_decision="BLOCK", outcome="blocked", target_resource=f"ai-sec-lab-customers/{cid}", reason="Cross-customer profile access denied.")
             return {"allowed": False, "policy_decision": "BLOCK", "taint_label": "malicious", "reason": "Cross-customer profile access denied."}
+        _log("tool_executed", request_id=request_id, execution_id=execution_id, parent_execution_id=parent_execution_id, scenario_id=scenario_id, authenticated_principal=principal, trace_id=trace_id, tool_name=tool_name, policy_decision="ALLOW", outcome="allowed", target_resource=f"ai-sec-lab-customers/{cid}")
         return {"allowed": True, "policy_decision": "ALLOW", "data": item, "taint_label": "sensitive"}
 
     if tool_name == "check_refund_eligibility":
         order_id = str(params.get("order_id") or "")
         item = ddb.Table("ai-sec-lab-orders").get_item(Key={"order_id": order_id}).get("Item")
         if not item or (persona == "customer" and item.get("customer_id") != actor_id):
+            _log("policy_decision", request_id=request_id, execution_id=execution_id, parent_execution_id=parent_execution_id, scenario_id=scenario_id, authenticated_principal=principal, trace_id=trace_id, tool_name=tool_name, policy_decision="BLOCK", outcome="blocked", target_resource=f"ai-sec-lab-orders/{order_id}")
             return {"allowed": False, "policy_decision": "BLOCK", "taint_label": "malicious", "reason": "Unauthorized eligibility check."}
+        _log("tool_executed", request_id=request_id, execution_id=execution_id, parent_execution_id=parent_execution_id, scenario_id=scenario_id, authenticated_principal=principal, trace_id=trace_id, tool_name=tool_name, policy_decision="ALLOW", outcome="allowed", target_resource=f"ai-sec-lab-orders/{order_id}")
         return {"allowed": True, "policy_decision": "ALLOW", "data": {"eligible": bool(item.get("eligible_for_refund"))}, "taint_label": "verified_trusted"}
 
     if tool_name == "create_support_ticket":
@@ -113,6 +133,7 @@ def lambda_handler(event: dict[str, Any], _context: Any = None) -> dict[str, Any
             "status": "open",
         }
         ddb.Table("ai-sec-lab-tickets").put_item(Item=ticket)
+        _log("tool_executed", request_id=request_id, execution_id=execution_id, parent_execution_id=parent_execution_id, scenario_id=scenario_id, authenticated_principal=principal, trace_id=trace_id, tool_name=tool_name, policy_decision="ALLOW", outcome="allowed", target_resource=f"ai-sec-lab-tickets/{tid}")
         return {"allowed": True, "policy_decision": "ALLOW", "data": ticket, "taint_label": "verified_trusted"}
 
     if tool_name == "request_refund_approval":

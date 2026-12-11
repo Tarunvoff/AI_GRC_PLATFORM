@@ -100,6 +100,41 @@ def _ensure_http_api(apigw, lam_client, chatbot_arn: str, agent_arn: str) -> str
     return endpoint
 
 
+def harden_apigw(profile: str = PROFILE, region: str = REGION) -> None:
+    """Ensure AWS_IAM auth and sanitized $default access logging on ai-sec-lab-api."""
+    session = boto3.Session(profile_name=profile, region_name=region)
+    apigw = session.client("apigatewayv2")
+    apis = apigw.get_apis().get("Items", [])
+    existing = next((a for a in apis if a.get("Name") == "ai-sec-lab-api"), None)
+    if not existing:
+        return
+    api_id = existing["ApiId"]
+    for rt in apigw.get_routes(ApiId=api_id).get("Items", []):
+        if rt.get("AuthorizationType") != "AWS_IAM":
+            apigw.update_route(ApiId=api_id, RouteId=rt["RouteId"], AuthorizationType="AWS_IAM")
+    fmt = json.dumps(
+        {
+            "requestId": "$context.requestId",
+            "routeKey": "$context.routeKey",
+            "status": "$context.status",
+            "sourceIp": "$context.identity.sourceIp",
+            "caller": "$context.identity.caller",
+            "userArn": "$context.identity.userArn",
+            "integrationStatus": "$context.integrationStatus",
+            "requestTime": "$context.requestTime",
+        }
+    )
+    apigw.update_stage(
+        ApiId=api_id,
+        StageName="$default",
+        AccessLogSettings={
+            "DestinationArn": f"arn:aws:logs:{region}:{ACCOUNT_ID}:log-group:/aws/apigateway/ai-sec-lab-api",
+            "Format": fmt,
+        },
+    )
+    print(f"Hardened API Gateway {api_id} with AWS_IAM + access logging")
+
+
 def deploy_workloads(profile: str = PROFILE, region: str = REGION) -> dict[str, str]:
     session = boto3.Session(profile_name=profile, region_name=region)
     lam = session.client("lambda")
@@ -128,6 +163,7 @@ def deploy_workloads(profile: str = PROFILE, region: str = REGION) -> dict[str, 
         zip_bytes=_zip_single_file(base / "agent_handler.py"),
     )
     endpoint = _ensure_http_api(apigw, lam, chatbot_arn, agent_arn)
+    harden_apigw(profile=profile, region=region)
     return {
         "chatbot_arn": chatbot_arn,
         "tool_arn": tool_arn,

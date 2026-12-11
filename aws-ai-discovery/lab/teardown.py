@@ -69,6 +69,7 @@ def teardown_all(profile: str = PROFILE, region: str = REGION) -> None:
         "/aws/lambda/ai-sec-lab-chatbot",
         "/aws/lambda/ai-sec-lab-agent",
         "/aws/lambda/ai-sec-lab-tool-runner",
+        "/aws/apigateway/ai-sec-lab-api",
     ):
         try:
             logs.delete_log_group(logGroupName=lg)

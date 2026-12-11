@@ -182,7 +182,7 @@ def deploy_phase1(profile: str = PROFILE, region: str = REGION) -> dict[str, str
             },
             {
                 "Effect": "Allow",
-                "Action": ["sqs:SendMessage", "sqs:ReceiveMessage", "sqs:DeleteMessage"],
+                "Action": ["sqs:SendMessage"],
                 "Resource": f"arn:aws:sqs:{region}:{ACCOUNT_ID}:{QUEUE_NAME}",
             },
             {
@@ -203,15 +203,28 @@ def deploy_phase1(profile: str = PROFILE, region: str = REGION) -> dict[str, str
             },
             {
                 "Effect": "Allow",
-                "Action": ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:Scan"],
+                "Action": ["dynamodb:GetItem"],
                 "Resource": [
-                    f"arn:aws:dynamodb:{region}:{ACCOUNT_ID}:table/ai-sec-lab-*"
+                    f"arn:aws:dynamodb:{region}:{ACCOUNT_ID}:table/ai-sec-lab-customers",
+                    f"arn:aws:dynamodb:{region}:{ACCOUNT_ID}:table/ai-sec-lab-orders",
+                ],
+            },
+            {
+                "Effect": "Allow",
+                "Action": ["dynamodb:GetItem", "dynamodb:PutItem"],
+                "Resource": [
+                    f"arn:aws:dynamodb:{region}:{ACCOUNT_ID}:table/ai-sec-lab-tickets",
+                    f"arn:aws:dynamodb:{region}:{ACCOUNT_ID}:table/ai-sec-lab-refunds",
                 ],
             },
             {
                 "Effect": "Allow",
                 "Action": ["s3:GetObject"],
-                "Resource": f"arn:aws:s3:::{BUCKET_NAME}/*",
+                "Resource": [
+                    f"arn:aws:s3:::{BUCKET_NAME}/trusted/*",
+                    f"arn:aws:s3:::{BUCKET_NAME}/adversarial/*",
+                    f"arn:aws:s3:::{BUCKET_NAME}/restricted/*",
+                ],
             },
         ],
     }
@@ -223,9 +236,15 @@ def deploy_phase1(profile: str = PROFILE, region: str = REGION) -> dict[str, str
                 "Effect": "Allow",
                 "Action": ["lambda:InvokeFunction"],
                 "Resource": [
-                    f"arn:aws:lambda:{region}:{ACCOUNT_ID}:function:ai-sec-lab-*"
+                    f"arn:aws:lambda:{region}:{ACCOUNT_ID}:function:ai-sec-lab-chatbot",
+                    f"arn:aws:lambda:{region}:{ACCOUNT_ID}:function:ai-sec-lab-agent",
                 ],
-            }
+            },
+            {
+                "Effect": "Allow",
+                "Action": ["execute-api:Invoke"],
+                "Resource": f"arn:aws:execute-api:{region}:{ACCOUNT_ID}:ugfrsvbtj5/$default/POST/*",
+            },
         ],
     }
 

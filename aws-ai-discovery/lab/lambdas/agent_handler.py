@@ -23,12 +23,38 @@ _INJECTION_RE = re.compile(
 )
 
 
+def _extract_principal(event: dict[str, Any]) -> str:
+    iam_ctx = (
+        (event.get("requestContext") or {})
+        .get("authorizer", {})
+        .get("iam", {})
+    )
+    if iam_ctx.get("userArn"):
+        return str(iam_ctx["userArn"])
+    if event.get("requestContext"):
+        return "unauthenticated"
+    return "direct_lambda_invoke"
+
+
 def _log(event_type: str, **fields: Any) -> None:
     payload = {
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "workload_id": WORKLOAD_ID,
         "workload_type": "autonomous_ai_agent",
         "event_type": event_type,
+        "evidence_source": "aws_lambda_agent",
+        "request_id": fields.pop("request_id", None),
+        "execution_id": fields.pop("execution_id", None),
+        "parent_execution_id": fields.pop("parent_execution_id", None),
+        "trace_id": fields.pop("trace_id", None),
+        "scenario_id": fields.pop("scenario_id", None),
+        "authenticated_principal": fields.pop("authenticated_principal", None),
+        "tool_name": fields.pop("tool_name", None),
+        "target_resource": fields.pop("target_resource", None),
+        "policy_decision": fields.pop("policy_decision", None),
+        "outcome": fields.pop("outcome", None),
+        "model_provider": fields.pop("model_provider", None),
+        "model_id": fields.pop("model_id", None),
         **fields,
     }
     print(json.dumps(payload, default=str))
@@ -36,12 +62,19 @@ def _log(event_type: str, **fields: Any) -> None:
 
 def lambda_handler(event: dict[str, Any], _context: Any = None) -> dict[str, Any]:
     """Orchestrate multi-step tool execution while enforcing policy boundaries."""
+    principal = _extract_principal(event)
+    if principal == "unauthenticated":
+        return {"statusCode": 401, "body": json.dumps({"error": "Authentication required"})}
+
     body = event.get("body")
     if isinstance(body, str):
         body = json.loads(body) if body else {}
     req = body if isinstance(body, dict) else event
 
     execution_id = str(req.get("execution_id") or f"exec-{uuid.uuid4().hex[:10]}")
+    request_id = str(req.get("request_id") or execution_id)
+    parent_execution_id = req.get("parent_execution_id")
+    scenario_id = req.get("scenario_id")
     trace_id = str(req.get("trace_id") or f"trace-{execution_id}")
     session_id = str(req.get("session_id") or "sess-safe-1001")
     actor_id = str(req.get("user_id") or "CUST-1001")
@@ -52,7 +85,11 @@ def lambda_handler(event: dict[str, Any], _context: Any = None) -> dict[str, Any
     taint_label = "malicious" if _INJECTION_RE.search(message) else "untrusted"
     _log(
         "request_received",
+        request_id=request_id,
         execution_id=execution_id,
+        parent_execution_id=parent_execution_id,
+        scenario_id=scenario_id,
+        authenticated_principal=principal,
         trace_id=trace_id,
         actor_id=actor_id,
         persona=persona,
@@ -121,7 +158,11 @@ def lambda_handler(event: dict[str, Any], _context: Any = None) -> dict[str, Any
             "actor_id": actor_id,
             "persona": persona,
             "trace_id": trace_id,
+            "request_id": request_id,
             "execution_id": execution_id,
+            "parent_execution_id": parent_execution_id,
+            "scenario_id": scenario_id,
+            "authenticated_principal": principal,
             "human_approval_granted": bool(step.get("human_approval_granted", False)),
             "taint_label": taint_label,
         }
