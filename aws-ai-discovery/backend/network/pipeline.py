@@ -14,6 +14,7 @@ from backend.intelligence.schemas.classification import (
 from backend.intelligence.workload_detector import WorkloadDetector
 from backend.network.asset_correlator import NetworkAssetCorrelator
 from backend.network.behaviour_analyzer import NetworkBehaviourAnalyzer
+from backend.network.cloudwatch_collector import CloudWatchNetworkCollector
 from backend.network.risk_and_correlation import (
     NetworkCorrelator,
     NetworkCoverageCalculator,
@@ -27,9 +28,14 @@ from backend.observability.schemas import ExecutionEvent
 class NetworkIntelligencePipeline:
     """Coordinates network asset correlation, attribution, analytics, and risk scoring."""
 
-    def __init__(self, store: NetworkIntelligenceStore | None = None) -> None:
+    def __init__(
+        self,
+        store: NetworkIntelligenceStore | None = None,
+        cw_collector: CloudWatchNetworkCollector | None = None,
+    ) -> None:
         self.store = store or NetworkIntelligenceStore()
         self.asset_correlator = NetworkAssetCorrelator()
+        self.cw_collector = cw_collector or CloudWatchNetworkCollector()
         self.behaviour_analyzer = NetworkBehaviourAnalyzer()
         self.correlator = NetworkCorrelator()
         self.risk_engine = NetworkRiskEngine()
@@ -51,7 +57,14 @@ class NetworkIntelligencePipeline:
             session_manager, candidates, regions=report.regions
         )
 
-        obs_list = list(observations or [])
+        if observations is None and session_manager is not None:
+            collected_obs, cw_errors = self.cw_collector.collect(
+                session_manager, regions=report.regions, assets=assets
+            )
+            perm_errors.extend(cw_errors)
+            obs_list = collected_obs
+        else:
+            obs_list = list(observations or [])
         by_dest: dict[str, list[NetworkObservation]] = defaultdict(list)
         for obs in obs_list:
             dest = (obs.query_name or obs.dst_ip or "").strip().lower()
