@@ -13,23 +13,64 @@ from backend.security_lab.taint_tracker import TaintFlowRecord, TaintTracker
 
 router = APIRouter(prefix="/api/v1/lab", tags=["Security Lab"])
 
+_REPORTS_ROOT = Path("reports").resolve()
+_REQUIRED_RESULT_KEYS = {"scenario_id", "execution_id", "actual_outcome"}
+
 
 @router.post("/scenarios/load")
 def load_lab_report(
     request: Request,
     report_path: str = Query(default="reports/lab_scenarios_report.json"),
 ) -> dict[str, Any]:
-    """Load a saved lab scenarios report into memory for dashboard & API inspection."""
-    path = Path(report_path)
-    if not path.exists():
+    """Load a validated lab scenarios report from reports/ without duplication."""
+    candidate = Path(report_path).resolve()
+    try:
+        candidate.relative_to(_REPORTS_ROOT)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "error_code": "INVALID_REPORT_PATH",
+                "message": "Report path must reside within the reports/ directory.",
+            },
+        ) from exc
+
+    if not candidate.exists() or not candidate.is_file():
         raise HTTPException(
             status_code=404,
             detail={"error_code": "LAB_REPORT_NOT_FOUND", "message": f"Report not found: {report_path}"},
         )
-    data = json.loads(path.read_text(encoding="utf-8"))
-    results = list(data.get("results") or [])
+
+    try:
+        data = json.loads(candidate.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail={"error_code": "INVALID_REPORT_JSON", "message": f"Invalid JSON: {exc}"},
+        ) from exc
+
+    if not isinstance(data, dict) or not isinstance(data.get("results"), list):
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "error_code": "INVALID_REPORT_SCHEMA",
+                "message": "Report JSON must contain a 'results' list.",
+            },
+        )
+
+    results = data["results"]
+    for idx, item in enumerate(results):
+        if not isinstance(item, dict) or not _REQUIRED_RESULT_KEYS.issubset(item.keys()):
+            raise HTTPException(
+                status_code=422,
+                detail={
+                    "error_code": "INVALID_REPORT_ENTRY",
+                    "message": f"Result entry at index {idx} is missing required fields.",
+                },
+            )
+
     request.app.state.lab_results = results
-    return {"loaded": len(results), "report_path": str(path)}
+    return {"loaded": len(results), "report_path": str(candidate)}
 
 
 @router.get("/monitoring/summary")
@@ -60,8 +101,15 @@ def get_lab_monitoring_summary(
     )
     decision_counts = Counter(str(r.get("actual_outcome")) for r in filtered)
 
+    simulated_count = sum(
+        1 for r in filtered if r.get("model_execution_type", "simulated") == "simulated"
+    )
+    real_count = sum(1 for r in filtered if r.get("model_execution_type") == "real")
+
     return {
         "total_scenarios_executed": len(filtered),
+        "simulated_model_decisions": simulated_count,
+        "real_model_executions": real_count,
         "blocked_actions": decision_counts.get("BLOCK", 0),
         "human_approvals_required": decision_counts.get("REQUIRE_APPROVAL", 0),
         "flagged_actions": decision_counts.get("FLAG", 0),

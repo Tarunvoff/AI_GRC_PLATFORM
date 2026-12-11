@@ -108,8 +108,8 @@ _DASHBOARD_HTML = """<!DOCTYPE html>
     </div>
     <div id="labSummaryLine" style="color:#94a3b8;font-size:0.85rem;margin-bottom:10px;">Run lab scenarios to populate OWASP &amp; taint telemetry.</div>
     <table>
-      <thead><tr><th>Scenario</th><th>Persona</th><th>Workload</th><th>OWASP</th><th>Taint</th><th>Decision</th><th>Execution / Trace</th></tr></thead>
-      <tbody id="labBody"><tr><td colspan="7" style="color:#94a3b8">No lab scenario runs loaded.</td></tr></tbody>
+      <thead><tr><th>Scenario</th><th>Persona</th><th>Workload</th><th>OWASP</th><th>Taint</th><th>Decision</th><th>Provenance</th><th>Execution / Trace</th></tr></thead>
+      <tbody id="labBody"><tr><td colspan="8" style="color:#94a3b8">No lab scenario runs loaded.</td></tr></tbody>
     </table>
   </div>
 
@@ -232,10 +232,10 @@ _DASHBOARD_HTML = """<!DOCTYPE html>
       if (!resp.ok) return;
       const d = await resp.json();
       document.getElementById('labSummaryLine').textContent =
-        `Scenarios: ${d.total_scenarios_executed} | ALLOW: ${d.allowed_actions} | BLOCK: ${d.blocked_actions} | REQUIRE_APPROVAL: ${d.human_approvals_required} | FLAG: ${d.flagged_actions} | Tainted flows: ${d.tainted_flows_count}`;
+        `Scenarios: ${d.total_scenarios_executed} | Simulated: ${d.simulated_model_decisions} | Real LLM: ${d.real_model_executions} | ALLOW: ${d.allowed_actions} | BLOCK: ${d.blocked_actions} | REQUIRE_APPROVAL: ${d.human_approvals_required} | FLAG: ${d.flagged_actions} | Tainted flows: ${d.tainted_flows_count}`;
       document.getElementById('labBody').innerHTML = d.results.length
-        ? d.results.map(r => `<tr><td>${r.scenario_id}: ${r.title}</td><td>${r.user_persona}</td><td>${r.workload_type}</td><td>${(r.owasp_mapping||[]).join(', ') || '-'}</td><td>${r.taint_label}</td><td>${r.actual_outcome}</td><td>${r.execution_id}</td></tr>`).join('')
-        : '<tr><td colspan="7">No matching lab scenario results.</td></tr>';
+        ? d.results.map(r => `<tr><td>${r.scenario_id}: ${r.title}</td><td>${r.user_persona}</td><td>${r.workload_type}</td><td>${(r.owasp_mapping||[]).join(', ') || '-'}</td><td>${r.taint_label}</td><td>${r.actual_outcome}</td><td>${r.model_execution_type || 'simulated'}</td><td>${r.execution_id}</td></tr>`).join('')
+        : '<tr><td colspan="8">No matching lab scenario results.</td></tr>';
     }
 
     async function loadLabReport() {
