@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from backend.api.agent_routes import router as agent_router
+from backend.api.control_room_routes import router as control_room_router
 from backend.api.dashboard_routes import router as dashboard_router
 from backend.api.governance_routes import router as governance_router
 from backend.api.intelligence_routes import router as intelligence_router
@@ -89,6 +93,11 @@ def create_app(*, database_url: str | None = None) -> FastAPI:
     app.include_router(observability_router)
     app.include_router(network_router)
     app.include_router(lab_router)
+    app.include_router(control_room_router)
+
+    static_dir = Path(__file__).resolve().parent / "static"
+    if static_dir.exists():
+        app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
     return app
 
 
