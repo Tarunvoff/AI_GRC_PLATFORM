@@ -12,7 +12,9 @@
     { id: "simulation", label: "Attack Simulation" },
     { id: "governance", label: "Governance & Drift" },
     { id: "evidence", label: "Evidence Explorer" },
-    { id: "settings", label: "Settings" },
+    { id: "frameworks", label: "Threat Frameworks" },
+    { id: "coverage", label: "Security Coverage" },
+    { id: "settings", label: "Settings & Connectors" },
   ];
 
   const state = {
@@ -38,6 +40,12 @@
     evidence: { total: 0, items: [] },
     driftReport: null,
     remediation: null,
+    connectors: [],
+    lastRegisteredConnector: null,
+    frameworks: [],
+    frameworkMappings: [],
+    coverageData: null,
+    selectedFrameworkId: "",
     selectedWorkload: null,
     selectedExecution: null,
     selectedEvent: null,
@@ -119,7 +127,7 @@
     const statusEl = document.getElementById("topStatus");
     if (statusEl) statusEl.textContent = "Refreshing...";
     try {
-      const [health, scanSum, resourcesResp, workloads, findings, execs, netCov, netAssets, netDests, netAnom, netFind, labSum, policies, scenarios, evidence] =
+      const [health, scanSum, resourcesResp, workloads, findings, execs, netCov, netAssets, netDests, netAnom, netFind, labSum, policies, scenarios, evidence, connsResp, fwsResp, mapsResp, covResp] =
         await Promise.all([
           apiFetch("/api/v1/control-room/health").catch(() => null),
           apiFetch("/api/v1/discovery/summary").catch(() => null),
@@ -136,6 +144,10 @@
           apiFetch("/api/v1/lab/policies").catch(() => null),
           apiFetch("/api/v1/lab/scenarios").catch(() => null),
           apiFetch("/api/v1/evidence?limit=150").catch(() => ({ total: 0, items: [] })),
+          apiFetch("/api/v1/connectors").catch(() => ({ items: [] })),
+          apiFetch("/api/v1/frameworks").catch(() => ({ items: [] })),
+          apiFetch("/api/v1/frameworks/mappings").catch(() => ({ items: [] })),
+          apiFetch("/api/v1/frameworks/coverage").catch(() => null),
         ]);
 
       state.health = health;
@@ -155,6 +167,13 @@
       state.policies = policies;
       state.scenarios = scenarios;
       state.evidence = evidence;
+      state.connectors = connsResp.items || [];
+      state.frameworks = fwsResp.items || [];
+      state.frameworkMappings = mapsResp.items || [];
+      state.coverageData = covResp;
+      if (!state.selectedFrameworkId && state.frameworks.length) {
+        state.selectedFrameworkId = state.frameworks[0].framework_id;
+      }
       state.lastUpdated = new Date().toLocaleTimeString();
 
       if (state.executions.length && !state.selectedGraph) {
@@ -905,10 +924,111 @@
       </div>`;
   }
 
+  function renderConnectors() {
+    const reg = state.lastRegisteredConnector;
+    return `
+      <div class="page-header">
+        <div><h2 class="page-title">AWS Connectors &amp; Onboarding</h2><p class="page-desc">Connect AWS accounts via local profile/SSO or read-only cross-account STS AssumeRole with ExternalId.</p></div>
+        <a class="btn" href="/api/v1/connectors/cloudformation-template" download="ai-sec-cross-account-role.yaml" style="text-decoration:none;">Download CloudFormation Template</a>
+      </div>
+      ${reg ? `<div class="banner"><strong>Connector Registered (${esc(reg.connector_id)}):</strong> ExternalId=<span class="mono">${esc(reg.external_id)}</span> | One-time Token=<span class="mono">${esc(reg.token)}</span> (store securely; shown once).<div class="mono" style="margin-top:6px;color:var(--muted);">pip install ai-sec-connector &amp;&amp; ai-sec connect aws --profile my-profile --region ${esc((reg.regions || ["ap-south-1"])[0])}</div></div>` : ""}
+      <div class="panel">
+        <h3 class="panel-title">Register New AWS Account</h3>
+        <div class="toolbar">
+          <input id="connName" placeholder="Connector name (e.g. prod-ai)" style="width:190px;" />
+          <input id="connAcct" placeholder="12-digit AWS Account ID" value="028231499426" style="width:190px;" />
+          <input id="connReg" placeholder="Region" value="ap-south-1" style="width:120px;" />
+          <select id="connMode"><option value="aws_profile">aws_profile</option><option value="sts_assume_role">sts_assume_role</option></select>
+          <input id="connRole" placeholder="Optional Role ARN (for AssumeRole)" style="width:240px;" />
+          <button class="btn btn-primary" onclick="window.__cr.registerConnector()">Register Connector</button>
+        </div>
+      </div>
+      <div class="panel">
+        <h3 class="panel-title">Registered Connectors (${state.connectors.length})</h3>
+        <table><thead><tr><th>ID</th><th>Name</th><th>Account</th><th>Mode</th><th>External ID</th><th>Last Sync</th><th>Status</th><th>Action</th></tr></thead>
+        <tbody>${state.connectors.map((c) => `<tr>
+          <td class="mono">${esc(c.connector_id)}</td><td>${esc(c.name)}</td><td class="mono">${esc(c.account_id)}</td>
+          <td>${esc(c.auth_mode)}</td><td class="mono">${esc(c.external_id)}</td>
+          <td>${esc(c.last_sync_at || "never")} (${esc(c.last_sync_resources || 0)})</td>
+          <td>${c.revoked ? badge("revoked", "b-block") : badge("connected", "b-allow")}</td>
+          <td>${c.revoked ? "-" : `<button class="btn" onclick="window.__cr.revokeConnector('${esc(c.connector_id)}')">Revoke</button>`}</td>
+        </tr>`).join("") || `<tr><td colspan="8" style="color:var(--muted)">No connectors registered yet.</td></tr>`}</tbody></table>
+      </div>`;
+  }
+
+  function renderFrameworks() {
+    const fws = state.frameworks || [];
+    const active = fws.find((f) => f.framework_id === state.selectedFrameworkId) || fws[0] || null;
+    const q = state.search.toLowerCase();
+    const entries = (active?.entries || []).filter((e) => !q || JSON.stringify(e).toLowerCase().includes(q));
+    const maps = state.frameworkMappings.filter((m) => (!active || m.framework_id === active.framework_id) && (!q || JSON.stringify(m).toLowerCase().includes(q)));
+
+    return `
+      <div class="page-header"><div><h2 class="page-title">Threat Intelligence Frameworks</h2><p class="page-desc">MITRE ATT&amp;CK Enterprise 20.1, MITRE ATLAS 2026.11, OWASP LLM 2026, and OWASP Agentic 2026.</p></div></div>
+      <div class="toolbar">
+        ${fws.map((f) => `<button class="btn ${active && active.framework_id === f.framework_id ? "btn-primary" : ""}" onclick="window.__cr.selectFramework('${esc(f.framework_id)}')">${esc(f.name)} (${esc(f.version)})</button>`).join("")}
+      </div>
+      ${active ? `<div class="panel">
+        <div class="panel-head"><h3 class="panel-title">${esc(active.name)} v${esc(active.version)} (${entries.length} entries)</h3><a class="btn" href="${esc(active.source_url)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">Official Reference</a></div>
+        <table><thead><tr><th>ID</th><th>Technique / Category</th><th>Tactic / Domain</th><th>Mapped Evidence</th><th>Description</th></tr></thead>
+        <tbody>${entries.map((e) => {
+          const cnt = maps.filter((m) => m.entry_id === e.entry_id).length;
+          return `<tr><td class="mono"><a href="${esc(e.reference_url)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent);">${esc(e.entry_id)}</a></td><td><strong>${esc(e.name)}</strong></td><td>${esc(e.category_or_tactic)}</td><td>${badge(cnt + " mapped", cnt ? "b-live" : "b-unknown")}</td><td>${esc(e.description)}</td></tr>`;
+        }).join("")}</tbody></table>
+      </div>` : `<div class="banner">No frameworks loaded.</div>`}
+      <div class="panel">
+        <h3 class="panel-title">Evidence-Linked Framework Mappings (${maps.length})</h3>
+        <table><thead><tr><th>Entry</th><th>Source</th><th>Classification</th><th>Confidence</th><th>Decision</th><th>Rationale</th></tr></thead>
+        <tbody>${maps.map((m) => `<tr>
+          <td class="mono">${esc(m.entry_id)}</td><td>${esc(m.source_kind)} (${esc(m.source_id)})</td>
+          <td>${badge(m.evidence_classification, m.evidence_classification === "observed" ? "b-live" : (m.evidence_classification === "simulated" ? "b-simulated" : "b-warn"))}</td>
+          <td>${esc(m.confidence)}</td><td>${m.policy_decision ? decisionBadge(m.policy_decision) : "-"}</td><td>${esc(m.rationale)}</td>
+        </tr>`).join("") || `<tr><td colspan="6" style="color:var(--muted)">Run a discovery scan or attack simulation to populate framework mappings.</td></tr>`}</tbody></table>
+      </div>`;
+  }
+
+  function renderCoverage() {
+    const cov = state.coverageData;
+    if (!cov) return `<div class="banner">Coverage data unavailable.</div>`;
+    const cells = cov.cells || [];
+    const levelBadge = (lvl) => {
+      if (lvl === "L4_Validated") return badge(lvl, "b-allow");
+      if (lvl === "L3_Enforced") return badge(lvl, "b-live");
+      if (lvl === "L2_Detected") return badge(lvl, "b-flag");
+      if (lvl === "L1_Observable") return badge(lvl, "b-info");
+      return badge(lvl, "b-unknown");
+    };
+    return `
+      <div class="page-header"><div><h2 class="page-title">Security Coverage (L0–L4 Maturity)</h2><p class="page-desc">Account ${esc(cov.account_id)} — L0 Unknown, L1 Observable, L2 Detected, L3 Enforced, L4 Validated. Missing telemetry is never treated as passed.</p></div></div>
+      ${(cov.missing_telemetry || []).length ? `<div class="banner banner-warn"><strong>Missing Telemetry Gaps:</strong> ${esc(cov.missing_telemetry.join(", "))}</div>` : ""}
+      <div class="two-col">
+        ${(cov.frameworks || []).map((fw) => {
+          const lv = fw.levels || {};
+          const tot = fw.total_entries || 1;
+          return `<div class="panel">
+            <div class="panel-head"><h3 class="panel-title">${esc(fw.name)} (${esc(fw.version)})</h3><span class="badge b-info">${tot} entries</span></div>
+            ${renderBar("L4 Validated (Controlled Test)", lv.L4_Validated || 0, tot, "#22c55e")}
+            ${renderBar("L3 Enforced (Blocked / Approval)", lv.L3_Enforced || 0, tot, "#38bdf8")}
+            ${renderBar("L2 Detected (Analytic / Finding)", lv.L2_Detected || 0, tot, "#f59e0b")}
+            ${renderBar("L1 Observable (Telemetry Exists)", lv.L1_Observable || 0, tot, "#60a5fa")}
+            ${renderBar("L0 Unknown (Insufficient Telemetry)", lv.L0_Unknown || 0, tot, "#64748b")}
+          </div>`;
+        }).join("")}
+      </div>
+      <div class="panel">
+        <h3 class="panel-title">Technique-Level Coverage Matrix (${cells.length})</h3>
+        <table><thead><tr><th>Framework</th><th>Entry</th><th>Name</th><th>Category</th><th>Coverage Level</th><th>Evidence</th></tr></thead>
+        <tbody>${cells.map((c) => `<tr>
+          <td>${esc(c.framework_id)} v${esc(c.framework_version)}</td><td class="mono">${esc(c.entry_id)}</td>
+          <td>${esc(c.entry_name)}</td><td>${esc(c.category_or_tactic)}</td><td>${levelBadge(c.level)}</td><td>${esc(c.evidence_count)}</td>
+        </tr>`).join("")}</tbody></table>
+      </div>`;
+  }
+
   function renderSettings() {
     const h = state.health || {};
     return `
-      <div class="page-header"><div><h2 class="page-title">Settings &amp; System Health</h2><p class="page-desc">Read-only environment &amp; integration diagnostics. Credentials and API keys are never exposed.</p></div></div>
+      <div class="page-header"><div><h2 class="page-title">Settings &amp; Connectors</h2><p class="page-desc">Read-only environment diagnostics and AWS account onboarding. Credentials and API keys are never exposed.</p></div></div>
       <div class="panel">
         <table><tbody>
           <tr><th>AWS Account</th><td class="mono">${esc(h.aws_account || "unavailable")}</td></tr>
@@ -919,7 +1039,8 @@
           <tr><th>Last Successful Scan</th><td class="mono">${esc(h.last_successful_scan || "None")}</td></tr>
           <tr><th>Lab VPC Note</th><td>${esc(h.lab_network_visibility_note || "-")}</td></tr>
         </tbody></table>
-      </div>`;
+      </div>
+      ${renderConnectors()}`;
   }
 
   function renderPage() {
@@ -937,6 +1058,9 @@
       simulation: renderSimulation,
       governance: renderGovernance,
       evidence: renderEvidence,
+      connectors: renderConnectors,
+      frameworks: renderFrameworks,
+      coverage: renderCoverage,
       settings: renderSettings,
     };
     main.innerHTML = (views[state.page] || renderOverview)();
@@ -1093,6 +1217,34 @@
         renderPage();
       } catch (e) {
         document.getElementById("topStatus").textContent = `Drift error: ${e.message}`;
+      }
+    },
+    selectFramework: (id) => { state.selectedFrameworkId = id; renderPage(); },
+    registerConnector: async () => {
+      try {
+        const body = {
+          name: document.getElementById("connName")?.value || "aws-connector",
+          account_id: document.getElementById("connAcct")?.value || "028231499426",
+          regions: [document.getElementById("connReg")?.value || "ap-south-1"],
+          auth_mode: document.getElementById("connMode")?.value || "aws_profile",
+          role_arn: document.getElementById("connRole")?.value || null,
+        };
+        state.lastRegisteredConnector = await apiFetch("/api/v1/connectors/register", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        await refreshAll();
+      } catch (e) {
+        document.getElementById("topStatus").textContent = `Connector error: ${e.message}`;
+      }
+    },
+    revokeConnector: async (id) => {
+      try {
+        await apiFetch(`/api/v1/connectors/${encodeURIComponent(id)}/revoke`, { method: "POST" });
+        await refreshAll();
+      } catch (e) {
+        document.getElementById("topStatus").textContent = `Revoke error: ${e.message}`;
       }
     },
   };
