@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -48,18 +49,22 @@ def test_checkpoint_persists_across_restart_and_prevents_duplicates(tmp_path: Pa
         }
     )
 
+    now_ms = int(time.time() * 1000)
+    flow_ts = now_ms - 60_000
+    dns_ts = now_ms - 55_000
+
     logs_client = MagicMock()
     logs_client.filter_log_events.side_effect = [
         {
             "events": [
                 {
-                    "timestamp": 1796976000000,
+                    "timestamp": flow_ts,
                     "message": "2 028231499426 eni-1 172.31.1.10 15.207.13.9 50000 443 6 5 1200 1796976000 1796976010 ACCEPT OK",
                 }
             ]
         },
-        {"events": [{"timestamp": 1796976005000, "message": dns_msg}]},
-        # After restart: collector 2 queries with startTime = 1796976000001 and 1796976005001
+        {"events": [{"timestamp": dns_ts, "message": dns_msg}]},
+        # After restart: collector 2 queries with startTime = flow_ts + 1 and dns_ts + 1
         {"events": []},
         {"events": []},
     ]
@@ -91,8 +96,8 @@ def test_checkpoint_persists_across_restart_and_prevents_duplicates(tmp_path: Pa
         log_group_name="/aws/route53/resolver-query-logs",
         source_type="route53_resolver",
     )
-    assert cp_flow is not None and cp_flow.last_event_timestamp_ms == 1796976000001
-    assert cp_dns is not None and cp_dns.last_event_timestamp_ms == 1796976005001
+    assert cp_flow is not None and cp_flow.last_event_timestamp_ms == flow_ts + 1
+    assert cp_dns is not None and cp_dns.last_event_timestamp_ms == dns_ts + 1
 
     # Simulated server restart: brand new collector instance backed by same DB
     c2 = CloudWatchNetworkCollector(repository=repo, account_id="028231499426")
@@ -102,8 +107,8 @@ def test_checkpoint_persists_across_restart_and_prevents_duplicates(tmp_path: Pa
 
     # Verify FilterLogEvents was called with restored checkpoints
     calls = logs_client.filter_log_events.call_args_list
-    assert calls[2].kwargs["startTime"] == 1796976000001
-    assert calls[3].kwargs["startTime"] == 1796976005001
+    assert calls[2].kwargs["startTime"] == flow_ts + 1
+    assert calls[3].kwargs["startTime"] == dns_ts + 1
     assert len(repo.list_network_observations()) == 2
 
 
@@ -123,12 +128,13 @@ def test_access_denied_and_empty_batch_do_not_corrupt_checkpoint(tmp_path: Path)
     r53_client = MagicMock()
     r53_client.list_resolver_query_log_configs.return_value = {"ResolverQueryLogConfigs": []}
 
+    ev_ts = int(time.time() * 1000) - 60_000
     logs_client = MagicMock()
     logs_client.filter_log_events.side_effect = [
         {
             "events": [
                 {
-                    "timestamp": 1796976100000,
+                    "timestamp": ev_ts,
                     "message": "2 028231499426 eni-1 172.31.1.10 1.1.1.1 50000 443 6 1 100 1796976100 1796976110 ACCEPT OK",
                 }
             ]
@@ -168,5 +174,5 @@ def test_access_denied_and_empty_batch_do_not_corrupt_checkpoint(tmp_path: Path)
         source_type="vpc_flow_logs",
     )
     assert cp is not None
-    assert cp.last_event_timestamp_ms == 1796976100001
+    assert cp.last_event_timestamp_ms == ev_ts + 1
     assert cp.events_processed == 1
