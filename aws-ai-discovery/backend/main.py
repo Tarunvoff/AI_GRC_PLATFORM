@@ -10,6 +10,7 @@ from backend.api.agent_routes import router as agent_router
 from backend.api.dashboard_routes import router as dashboard_router
 from backend.api.governance_routes import router as governance_router
 from backend.api.intelligence_routes import router as intelligence_router
+from backend.api.lab_routes import router as lab_router
 from backend.api.network_routes import router as network_router
 from backend.api.observability_routes import router as observability_router
 from backend.api.platform_routes import router as platform_router
@@ -37,6 +38,7 @@ def create_app(*, database_url: str | None = None) -> FastAPI:
     app.state.evidence_registry = EvidenceRegistry()
     app.state.observability_store = ExecutionObservabilityStore()
     app.state.network_store = NetworkIntelligenceStore()
+    app.state.lab_results = []
     app.state.latest_governance_summary = None
     app.state.repository = DiscoveryRepository(build_session_factory(engine))
     app.state.scanner_factory = None
@@ -86,6 +88,7 @@ def create_app(*, database_url: str | None = None) -> FastAPI:
     app.include_router(agent_router)
     app.include_router(observability_router)
     app.include_router(network_router)
+    app.include_router(lab_router)
     return app
 
 
